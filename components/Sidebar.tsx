@@ -1,0 +1,44 @@
+'use client'
+import Link from 'next/link'
+import { usePathname } from 'next/navigation'
+
+const navItems = [
+  { href: '/', label: 'Dashboard', icon: '⊞' },
+  { href: '/clients', label: 'Clients', icon: '◎' },
+  { href: '/inboxes', label: 'Inboxes', icon: '✉' },
+  { href: '/groups', label: 'Groups', icon: '⊡' },
+  { href: '/recipients', label: 'Recipients', icon: '◉' },
+  { href: '/content', label: 'Content', icon: '☰' },
+  { href: '/schedule', label: 'Schedule', icon: '◷' },
+  { href: '/queue', label: 'Queue', icon: '⋮' },
+  { href: '/settings', label: 'Settings', icon: '⚙' },
+]
+
+export default function Sidebar() {
+  const pathname = usePathname()
+
+  return (
+    <aside className="sidebar">
+      <div className="sidebar-logo">
+        <h1>Bulk Email SaaS</h1>
+        <p>Internal Agency Tool</p>
+      </div>
+      <nav className="sidebar-nav">
+        <div className="sidebar-section">Navigation</div>
+        {navItems.map((item) => (
+          <Link
+            key={item.href}
+            href={item.href}
+            className={`sidebar-item ${pathname === item.href ? 'active' : ''}`}
+          >
+            <span style={{ fontSize: 15 }}>{item.icon}</span>
+            {item.label}
+          </Link>
+        ))}
+      </nav>
+      <div className="sidebar-footer">
+        <div className="demo-badge">⚡ Demo Mode</div>
+      </div>
+    </aside>
+  )
+}

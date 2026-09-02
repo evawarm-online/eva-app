@@ -1,0 +1,17 @@
+import { NextResponse } from 'next/server'
+import { prisma } from '@/lib/prisma'
+
+// Demo connect: mark inbox as demo_connected
+export async function POST(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params
+  try {
+    const inbox = await prisma.inbox.update({
+      where: { id },
+      data: { connectionStatus: 'demo_connected', lastChecked: new Date(), provider: 'demo' },
+    })
+    await prisma.activityLog.create({ data: { message: `Demo connected: ${inbox.email}`, level: 'info' } })
+    return NextResponse.json(inbox)
+  } catch (e) {
+    return NextResponse.json({ error: String(e) }, { status: 500 })
+  }
+}

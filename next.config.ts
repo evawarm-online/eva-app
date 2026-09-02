@@ -1,7 +1,8 @@
-import type { NextConfig } from "next";
+import type { NextConfig } from 'next'
 
 const nextConfig: NextConfig = {
-  /* config options here */
-};
+  // Keep server-only native modules external from the Next.js bundle
+  serverExternalPackages: ['@prisma/client', 'prisma', 'node-cron'],
+}
 
-export default nextConfig;
+export default nextConfig

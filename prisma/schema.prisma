@@ -1,0 +1,163 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Client {
+  id        String   @id @default(cuid())
+  name      String
+  code      String   @unique
+  status    String   @default("active")
+  isDemo    Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  groups          Group[]
+  recipients      Recipient[]
+  scheduledEmails ScheduledEmail[]
+  schedulePlans   SchedulePlan[]
+}
+
+model Group {
+  id       String @id @default(cuid())
+  name     String
+  clientId String
+  client   Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  inboxes         Inbox[]
+  scheduledEmails ScheduledEmail[]
+  schedulePlans   SchedulePlan[]
+}
+
+model Inbox {
+  id               String    @id @default(cuid())
+  email            String    @unique
+  clientId         String
+  groupId          String?
+  provider         String    @default("demo")
+  connectionStatus String    @default("disconnected")
+  oauthTokenJson   String?
+  lastChecked      DateTime?
+  status           String    @default("active")
+  isDemo           Boolean   @default(false)
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  group           Group?           @relation(fields: [groupId], references: [id])
+  scheduledEmails ScheduledEmail[]
+}
+
+model Recipient {
+  id           String    @id @default(cuid())
+  email        String    @unique
+  name         String?
+  clientId     String?
+  groupLabel   String?
+  status       String    @default("active")
+  lastReceived DateTime?
+  isDemo       Boolean   @default(false)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  client          Client?          @relation(fields: [clientId], references: [id])
+  scheduledEmails ScheduledEmail[]
+}
+
+model MessageSet {
+  id        String   @id @default(cuid())
+  name      String
+  subject   String
+  message   String
+  replyTo   String?
+  status    String   @default("active")
+  isDemo    Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  scheduledEmails ScheduledEmail[]
+  scheduleSlots   ScheduleSlot[]
+}
+
+model SchedulePlan {
+  id        String   @id @default(cuid())
+  name      String
+  clientId  String
+  groupId   String?
+  timezone  String   @default("Asia/Kolkata")
+  status    String   @default("Draft")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  client          Client           @relation(fields: [clientId], references: [id])
+  group           Group?           @relation(fields: [groupId], references: [id])
+  slots           ScheduleSlot[]
+  scheduledEmails ScheduledEmail[]
+}
+
+model ScheduleSlot {
+  id                String   @id @default(cuid())
+  schedulePlanId    String
+  slotNumber        Int
+  scheduledDate     String
+  startTime         String
+  emailCount        Int
+  intervalMinutes   Int      @default(5)
+  messageSetId      String?
+  usePlanSenders    Boolean  @default(true)
+  usePlanRecipients Boolean  @default(true)
+  status            String   @default("Draft")
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  plan            SchedulePlan     @relation(fields: [schedulePlanId], references: [id], onDelete: Cascade)
+  messageSet      MessageSet?      @relation(fields: [messageSetId], references: [id])
+  scheduledEmails ScheduledEmail[]
+}
+
+model ScheduledEmail {
+  id             String    @id @default(cuid())
+  clientId       String
+  groupId        String?
+  inboxId        String
+  recipientId    String
+  messageSetId   String
+  scheduledAt    DateTime
+  status         String    @default("Scheduled")
+  attempts       Int       @default(0)
+  sentAt         DateTime?
+  openedAt       DateTime?
+  openCount      Int       @default(0)
+  errorMessage   String?
+  generatedBody  String?
+  schedulePlanId String?
+  scheduleSlotId String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  client       Client        @relation(fields: [clientId], references: [id])
+  group        Group?        @relation(fields: [groupId], references: [id])
+  inbox        Inbox         @relation(fields: [inboxId], references: [id])
+  recipient    Recipient     @relation(fields: [recipientId], references: [id])
+  messageSet   MessageSet    @relation(fields: [messageSetId], references: [id])
+  schedulePlan SchedulePlan? @relation(fields: [schedulePlanId], references: [id])
+  scheduleSlot ScheduleSlot? @relation(fields: [scheduleSlotId], references: [id])
+}
+
+model ActivityLog {
+  id        String   @id @default(cuid())
+  message   String
+  level     String   @default("info")
+  createdAt DateTime @default(now())
+}
+
+model AppSettings {
+  id              String   @id @default("singleton")
+  timezone        String   @default("Asia/Kolkata")
+  emailProvider   String   @default("demo")
+  schedulerActive Boolean  @default(true)
+  updatedAt       DateTime @updatedAt
+}

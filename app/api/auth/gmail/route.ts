@@ -1,0 +1,35 @@
+import { NextResponse } from 'next/server'
+import { google } from 'googleapis'
+import { prisma } from '@/lib/prisma'
+
+function getOAuth2Client() {
+  return new google.auth.OAuth2(
+    process.env.GOOGLE_CLIENT_ID,
+    process.env.GOOGLE_CLIENT_SECRET,
+    process.env.GOOGLE_REDIRECT_URI || 'http://localhost:3000/api/auth/callback/google'
+  )
+}
+
+// GET /api/auth/gmail?inboxId=xxx — generates OAuth URL and redirects
+export async function GET(req: Request) {
+  const { searchParams } = new URL(req.url)
+  const inboxId = searchParams.get('inboxId')
+
+  if (!process.env.GOOGLE_CLIENT_ID || !process.env.GOOGLE_CLIENT_SECRET) {
+    return NextResponse.json(
+      { error: 'Gmail OAuth is not configured. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in .env' },
+      { status: 503 }
+    )
+  }
+
+  const oauth2Client = getOAuth2Client()
+
+  const authUrl = oauth2Client.generateAuthUrl({
+    access_type: 'offline',
+    scope: ['https://www.googleapis.com/auth/gmail.send', 'https://www.googleapis.com/auth/userinfo.email'],
+    state: inboxId || '',
+    prompt: 'consent', // force refresh_token on every auth
+  })
+
+  return NextResponse.redirect(authUrl)
+}
