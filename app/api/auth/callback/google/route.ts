@@ -18,14 +18,18 @@ export async function GET(req: Request) {
   const inboxId = searchParams.get('state')
   const error = searchParams.get('error')
 
+  // Use APP_BASE_URL so redirects work correctly in production (Render)
+  // req.url base resolves to internal localhost:10000 on Render
+  const baseUrl = (process.env.APP_BASE_URL || process.env.NEXTAUTH_URL || 'http://localhost:3000').replace(/\/$/, '')
+
   if (error) {
     return NextResponse.redirect(
-      new URL(`/inboxes?error=${encodeURIComponent('Google OAuth denied: ' + error)}`, req.url)
+      `${baseUrl}/inboxes?error=${encodeURIComponent('Google OAuth denied: ' + error)}`
     )
   }
 
   if (!code) {
-    return NextResponse.redirect(new URL('/inboxes?error=No+authorization+code+received', req.url))
+    return NextResponse.redirect(`${baseUrl}/inboxes?error=No+authorization+code+received`)
   }
 
   try {
@@ -44,7 +48,7 @@ export async function GET(req: Request) {
       if (inbox) {
         if (inbox.email !== gmailEmail) {
           return NextResponse.redirect(
-            new URL(`/inboxes?error=${encodeURIComponent(`Email mismatch: authorized ${gmailEmail} but inbox is ${inbox.email}`)}`, req.url)
+            `${baseUrl}/inboxes?error=${encodeURIComponent(`Email mismatch: authorized ${gmailEmail} but inbox is ${inbox.email}`)}`
           )
         }
         await prisma.inbox.update({
@@ -62,12 +66,12 @@ export async function GET(req: Request) {
       }
     }
 
-    return NextResponse.redirect(new URL('/inboxes?success=Gmail+connected+successfully', req.url))
+    return NextResponse.redirect(`${baseUrl}/inboxes?success=Gmail+connected+successfully`)
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err)
     console.error('OAuth callback error:', message)
     return NextResponse.redirect(
-      new URL(`/inboxes?error=${encodeURIComponent('OAuth error: ' + message)}`, req.url)
+      `${baseUrl}/inboxes?error=${encodeURIComponent('OAuth error: ' + message)}`
     )
   }
 }
