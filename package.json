@@ -20,11 +20,16 @@
   "dependencies": {
     "@prisma/client": "5.22.0",
     "@tailwindcss/postcss": "^4",
+    "@types/node": "^20",
     "@types/node-cron": "^3.0.11",
     "@types/nodemailer": "^8.0.1",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
     "concurrently": "^10.0.5",
     "date-fns": "^4.4.0",
     "dotenv": "^17.4.2",
+    "eslint": "^9",
+    "eslint-config-next": "16.3.1",
     "googleapis": "^174.0.1",
     "next": "16.3.1",
     "next-auth": "^4.24.15",
@@ -35,14 +40,7 @@
     "react-dom": "19.2.8",
     "tailwindcss": "^4",
     "tsx": "^4.23.12",
+    "typescript": "^5",
     "zod": "^4.4.3"
-  },
-  "devDependencies": {
-    "@types/node": "^20",
-    "@types/react": "^19",
-    "@types/react-dom": "^19",
-    "eslint": "^9",
-    "eslint-config-next": "16.3.1",
-    "typescript": "^5"
   }
 }
