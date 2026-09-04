@@ -41,8 +41,16 @@ export function buildRawGmailMessage(params: {
   replyTo: string
   subject: string
   htmlBody: string
+  plainText?: string
 }): string {
   const boundary = `boundary_${Date.now()}`
+
+  // Base64-encode the HTML body so the declared encoding matches the content
+  const htmlBodyB64 = Buffer.from(params.htmlBody, 'utf-8').toString('base64')
+
+  // Plain-text fallback (strip HTML tags or use provided plainText)
+  const plainText = params.plainText ?? params.htmlBody.replace(/<[^>]+>/g, '')
+  const plainTextB64 = Buffer.from(plainText, 'utf-8').toString('base64')
 
   const raw = [
     `From: ${params.from}`,
@@ -52,11 +60,19 @@ export function buildRawGmailMessage(params: {
     `MIME-Version: 1.0`,
     `Content-Type: multipart/alternative; boundary="${boundary}"`,
     ``,
+    // Plain-text part (must come first in multipart/alternative)
+    `--${boundary}`,
+    `Content-Type: text/plain; charset=UTF-8`,
+    `Content-Transfer-Encoding: base64`,
+    ``,
+    plainTextB64,
+    ``,
+    // HTML part
     `--${boundary}`,
     `Content-Type: text/html; charset=UTF-8`,
-    `Content-Transfer-Encoding: quoted-printable`,
+    `Content-Transfer-Encoding: base64`,
     ``,
-    params.htmlBody,
+    htmlBodyB64,
     ``,
     `--${boundary}--`,
   ].join('\r\n')
