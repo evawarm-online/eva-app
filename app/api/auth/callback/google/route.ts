@@ -18,9 +18,10 @@ export async function GET(req: Request) {
   const inboxId = searchParams.get('state')
   const error = searchParams.get('error')
 
-  // Use APP_BASE_URL so redirects work correctly in production (Render)
-  // req.url base resolves to internal localhost:10000 on Render
-  const baseUrl = (process.env.APP_BASE_URL || process.env.NEXTAUTH_URL || 'http://localhost:3000').replace(/\/$/, '')
+  // Use NEXTAUTH_URL (set to the public Render URL in production) for redirects.
+  // req.url base resolves to Render's internal localhost:10000, so we must NOT use it.
+  // APP_BASE_URL is a dev localtunnel override; NEXTAUTH_URL is the canonical public URL.
+  const baseUrl = (process.env.NEXTAUTH_URL || process.env.APP_BASE_URL || 'http://localhost:3000').replace(/\/$/, '')
 
   if (error) {
     return NextResponse.redirect(

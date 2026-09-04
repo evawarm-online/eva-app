@@ -6,7 +6,7 @@ import { Suspense } from 'react'
 
 interface Client { id: string; name: string }
 interface Group { id: string; name: string; clientId: string; client: { name: string }; _count: { inboxes: number } }
-interface Inbox { id: string; email: string; clientId: string; groupId?: string; provider: string; connectionStatus: string; status: string; isDemo: boolean; lastChecked?: string; group?: { name: string } }
+interface Inbox { id: string; email: string; clientId: string; groupId?: string; provider: string; connectionStatus: string; status: string; isDemo: boolean; lastChecked?: string; oauthTokenJson?: string | null; group?: { name: string } }
 
 function InboxModal({ inbox, clients, groups, onClose, onSave }: {
   inbox: Partial<Inbox> | null
@@ -39,6 +39,13 @@ function InboxModal({ inbox, clients, groups, onClose, onSave }: {
       if (!res.ok) {
         const err = await res.json()
         toast(err.error || 'Save failed', 'error')
+        return
+      }
+      // For new Gmail inboxes, immediately redirect to OAuth — no extra click needed
+      if (!inbox?.id && form.provider === 'gmail') {
+        const data = await res.json()
+        toast('Redirecting to Google for authorization...', 'success')
+        window.location.href = `/api/auth/gmail?inboxId=${data.id}`
         return
       }
       toast(inbox?.id ? 'Inbox updated' : 'Inbox added', 'success')
@@ -99,6 +106,11 @@ function InboxModal({ inbox, clients, groups, onClose, onSave }: {
             {form.provider === 'demo' && (
               <div className="info-box">Demo inboxes are automatically marked as connected. No credentials needed.</div>
             )}
+            {form.provider === 'gmail' && !inbox?.id && (
+              <div className="info-box" style={{ borderColor: '#3b82f6', background: 'rgba(59,130,246,0.08)' }}>
+                🔐 After saving, you&apos;ll be redirected to Google to authorize this inbox instantly.
+              </div>
+            )}
           </div>
           <div className="modal-footer">
             <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
@@ -158,6 +170,13 @@ function InboxesContent() {
     fetchAll()
   }
 
+  const disconnectInbox = async (inbox: Inbox) => {
+    if (!confirm(`Disconnect Gmail for ${inbox.email}? You will need to reconnect to send emails.`)) return
+    await fetch(`/api/inboxes/${inbox.id}/disconnect`, { method: 'POST' })
+    toast('Gmail disconnected', 'success')
+    fetchAll()
+  }
+
   const filtered = filterClient ? inboxes.filter(i => i.clientId === filterClient) : inboxes
 
   return (
@@ -214,10 +233,28 @@ function InboxesContent() {
                             <button className="btn btn-success btn-sm" onClick={() => demoConnect(ix)}>Demo Connect</button>
                           )}
                           {ix.connectionStatus === 'disconnected' && ix.provider === 'gmail' && (
-                            <a href={`/api/auth/gmail?inboxId=${ix.id}`} className="btn btn-primary btn-sm">Connect Gmail</a>
+                            <a
+                              href={`/api/auth/gmail?inboxId=${ix.id}`}
+                              className="btn btn-sm"
+                              style={{ background: '#f97316', color: '#fff', border: 'none' }}
+                            >
+                              {ix.oauthTokenJson === null && ix.lastChecked ? '⚠ Reconnect Gmail' : '🔗 Connect Gmail'}
+                            </a>
                           )}
-                          {ix.connectionStatus === 'connected' && (
-                            <span className="text-success text-sm">✓ OAuth Active</span>
+                          {ix.connectionStatus === 'connected' && ix.provider === 'gmail' && (
+                            <>
+                              <span className="text-success text-sm">✓ Connected</span>
+                              <button
+                                className="btn btn-ghost btn-sm"
+                                style={{ color: '#ef4444', fontSize: 12 }}
+                                onClick={() => disconnectInbox(ix)}
+                              >
+                                Disconnect
+                              </button>
+                            </>
+                          )}
+                          {ix.connectionStatus === 'demo_connected' && (
+                            <span className="text-success text-sm">✓ Demo Active</span>
                           )}
                         </div>
                       </td>

@@ -83,12 +83,26 @@ export async function GET(req: Request) {
 
           // Auto-refresh if token expired
           if (tokenData.expiry_date && Date.now() > tokenData.expiry_date - 60000) {
-            const { credentials } = await oauth2Client.refreshAccessToken()
-            oauth2Client.setCredentials(credentials)
-            await prisma.inbox.update({
-              where: { id: email.inboxId },
-              data: { oauthTokenJson: JSON.stringify(credentials) },
-            })
+            try {
+              const { credentials } = await oauth2Client.refreshAccessToken()
+              oauth2Client.setCredentials(credentials)
+              await prisma.inbox.update({
+                where: { id: email.inboxId },
+                data: { oauthTokenJson: JSON.stringify(credentials) },
+              })
+            } catch (refreshErr: unknown) {
+              const refreshMsg = refreshErr instanceof Error ? refreshErr.message : String(refreshErr)
+              // Mark inbox as disconnected so UI shows Reconnect Gmail
+              await prisma.inbox.update({
+                where: { id: email.inboxId },
+                data: { connectionStatus: 'disconnected', lastChecked: new Date() },
+              }).catch(() => {})
+              throw new Error(
+                refreshMsg.includes('invalid_grant')
+                  ? `Gmail authorization revoked for ${email.inbox.email}. Reconnect via Inboxes.`
+                  : `Token refresh failed: ${refreshMsg}`
+              )
+            }
           }
 
           const gmail = google.gmail({ version: 'v1', auth: oauth2Client })

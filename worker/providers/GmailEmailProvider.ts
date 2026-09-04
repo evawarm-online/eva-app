@@ -51,9 +51,27 @@ export class GmailEmailProvider implements EmailProvider {
       oauth2Client.setCredentials(storedToken)
 
       // Force-refresh access token — this always gets a fresh one
-      const { credentials } = await oauth2Client.refreshAccessToken()
-      const accessToken = credentials.access_token
+      let credentials: import('googleapis').Auth.Credentials
+      try {
+        const refreshResult = await oauth2Client.refreshAccessToken()
+        credentials = refreshResult.credentials
+      } catch (refreshErr: unknown) {
+        const msg = refreshErr instanceof Error ? refreshErr.message : String(refreshErr)
+        // Mark inbox as disconnected so UI shows "Reconnect Gmail"
+        await prisma.inbox.update({
+          where: { email: params.from },
+          data: { connectionStatus: 'disconnected', lastChecked: new Date() },
+        }).catch(() => {})
+        const isRevoked = msg.includes('invalid_grant') || msg.includes('Token has been expired')
+        return {
+          success: false,
+          errorMessage: isRevoked
+            ? `Gmail authorization revoked for ${params.from}. Please reconnect via Inboxes → Reconnect Gmail.`
+            : `Token refresh failed for ${params.from}: ${msg}`,
+        }
+      }
 
+      const accessToken = credentials.access_token
       if (!accessToken) {
         return { success: false, errorMessage: `Token refresh returned no access token for ${params.from}` }
       }
@@ -116,7 +134,10 @@ export class GmailEmailProvider implements EmailProvider {
         },
       })
       return true
-    } catch {
+    } catch (err: unknown) {
+      // Mark as disconnected — user will see Reconnect Gmail in UI
+      const msg = err instanceof Error ? err.message : String(err)
+      console.error(`[GmailProvider] checkConnection failed for ${email}: ${msg}`)
       await prisma.inbox.update({
         where: { email },
         data: { connectionStatus: 'disconnected', lastChecked: new Date() },

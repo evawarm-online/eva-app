@@ -28,7 +28,7 @@ export async function GET(req: Request) {
     access_type: 'offline',
     scope: ['https://www.googleapis.com/auth/gmail.send', 'https://www.googleapis.com/auth/userinfo.email'],
     state: inboxId || '',
-    prompt: 'consent', // force refresh_token on every auth
+    // Don't force consent screen — Google skips it automatically if user already authorized
   })
 
   return NextResponse.redirect(authUrl)
