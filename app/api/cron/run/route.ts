@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
+import { buildHtmlBody, buildRawGmailMessage } from '@/worker/providers/emailBuilder'
 
 // This route is called by Vercel Cron every minute (configured in vercel.json)
 // It replaces the local worker/scheduler.ts for production
@@ -106,23 +107,14 @@ export async function GET(req: Request) {
           }
 
           const gmail = google.gmail({ version: 'v1', auth: oauth2Client })
-          const appBase = process.env.APP_BASE_URL || ''
-          const trackingPixel = appBase
-            ? `<img src="${appBase}/api/track?id=${email.id}" width="1" height="1" style="display:none" />`
-            : ''
-          const htmlBody = `<div>${email.messageSet.message.replace(/\n/g, '<br/>')}</div>${trackingPixel}`
-          const rawMessage = [
-            `From: ${email.inbox.email}`,
-            `To: ${email.recipient.email}`,
-            email.messageSet.replyTo ? `Reply-To: ${email.messageSet.replyTo}` : '',
-            `Subject: ${email.messageSet.subject}`,
-            'MIME-Version: 1.0',
-            'Content-Type: text/html; charset=utf-8',
-            '',
+          const htmlBody = buildHtmlBody(email.messageSet.message, email.id)
+          const encoded = buildRawGmailMessage({
+            from: email.inbox.email,
+            to: email.recipient.email,
+            replyTo: email.messageSet.replyTo ?? email.inbox.email,
+            subject: email.messageSet.subject,
             htmlBody,
-          ].filter(Boolean).join('\r\n')
-
-          const encoded = Buffer.from(rawMessage).toString('base64url')
+          })
           await gmail.users.messages.send({ userId: 'me', requestBody: { raw: encoded } })
 
           await prisma.scheduledEmail.update({
