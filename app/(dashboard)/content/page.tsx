@@ -1,6 +1,7 @@
 'use client'
 import { useState, useEffect, useCallback } from 'react'
 import { useToast } from '@/components/ToastProvider'
+import RichTextEditor from '@/components/RichTextEditor'
 
 interface MessageSet {
   id: string; name: string; subject: string; message: string; replyTo?: string
@@ -58,7 +59,20 @@ function MessageSetModal({ set, onClose, onSave }: {
             </div>
             <div className="form-group">
               <label className="form-label">Message *</label>
-              <textarea className="form-textarea" required rows={8} value={form.message} onChange={e => setForm({ ...form, message: e.target.value })} placeholder={"Hi,\n\nYour message here...\n\nThanks,\nTeam"} />
+              <RichTextEditor
+                value={form.message}
+                onChange={html => setForm(f => ({ ...f, message: html }))}
+                placeholder="Hi,&#10;&#10;Your message here...&#10;&#10;Thanks,&#10;Team"
+                minHeight={260}
+              />
+              {/* hidden input to trigger HTML5 required validation */}
+              <input
+                tabIndex={-1}
+                required
+                value={form.message.replace(/<[^>]+>/g, '').trim()}
+                onChange={() => {}}
+                style={{ opacity: 0, height: 0, position: 'absolute', pointerEvents: 'none' }}
+              />
             </div>
           </div>
           <div className="modal-footer">
@@ -92,7 +106,11 @@ function PreviewModal({ set, onClose }: { set: MessageSet; onClose: () => void }
           )}
           <div className="form-group">
             <label className="form-label">Message</label>
-            <div className="email-body">{set.message}</div>
+            <div
+              className="email-body"
+              dangerouslySetInnerHTML={{ __html: set.message }}
+              style={{ lineHeight: 1.7 }}
+            />
           </div>
         </div>
         <div className="modal-footer">
