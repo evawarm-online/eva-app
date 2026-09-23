@@ -16,8 +16,14 @@ export async function GET(req: Request) {
   }
 
   try {
-    const settings = await prisma.appSettings.findUnique({ where: { id: 'singleton' } })
-    if (!settings?.schedulerActive) {
+    let settings = await prisma.appSettings.findUnique({ where: { id: 'singleton' } })
+    if (!settings) {
+      // First run on a fresh DB — seed default settings
+      settings = await prisma.appSettings.create({
+        data: { id: 'singleton', timezone: 'Asia/Kolkata', emailProvider: 'demo', schedulerActive: true },
+      })
+    }
+    if (!settings.schedulerActive) {
       return NextResponse.json({ skipped: true, reason: 'Scheduler is paused' })
     }
 
