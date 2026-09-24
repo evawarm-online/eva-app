@@ -4,7 +4,25 @@ import { DemoEmailProvider } from './providers/DemoEmailProvider'
 import { GmailEmailProvider } from './providers/GmailEmailProvider'
 import type { EmailProvider } from './providers/EmailProvider'
 
-const prisma = new PrismaClient()
+/**
+ * Worker scheduler — runs as a long-lived background process on Render.
+ *
+ * Uses DIRECT_URL (port 5432) instead of DATABASE_URL (pgBouncer port 6543)
+ * because:
+ * 1. PgBouncer in transaction mode breaks node-cron's repeated connection pattern
+ * 2. Long-lived processes benefit from a persistent direct connection
+ * 3. pgBouncer is designed for short-lived serverless functions, not workers
+ */
+const dbUrl = process.env.DIRECT_URL || process.env.DATABASE_URL
+if (!dbUrl) {
+  console.error('FATAL: Neither DIRECT_URL nor DATABASE_URL is set')
+  process.exit(1)
+}
+
+const prisma = new PrismaClient({
+  datasources: { db: { url: dbUrl } },
+  log: ['error', 'warn'],
+})
 
 function log(message: string) {
   const ts = new Date().toISOString()
@@ -28,6 +46,24 @@ async function processQueue() {
 
   const now = new Date()
 
+  // ── CRASH RECOVERY ────────────────────────────────────────────────────────
+  // Reset emails stuck in 'Processing' for more than 5 minutes.
+  // Handles crashes mid-send so emails never get stuck permanently.
+  const stuckCutoff = new Date(now.getTime() - 5 * 60 * 1000)
+  const stuckReset = await prisma.scheduledEmail.updateMany({
+    where: {
+      status: 'Processing',
+      updatedAt: { lte: stuckCutoff },
+    },
+    data: { status: 'Scheduled' },
+  })
+  if (stuckReset.count > 0) {
+    log(`Recovered ${stuckReset.count} stuck Processing email(s) → Scheduled`)
+    await prisma.activityLog.create({
+      data: { message: `Recovered ${stuckReset.count} stuck Processing email(s)`, level: 'warn' },
+    })
+  }
+
   // Find all emails that are due and still in "Scheduled" status
   const due = await prisma.scheduledEmail.findMany({
     where: {
@@ -39,7 +75,8 @@ async function processQueue() {
       recipient: true,
       messageSet: true,
     },
-    take: 20, // process max 20 per cycle
+    orderBy: { scheduledAt: 'asc' },
+    take: 50, // process max 50 per cycle
   })
 
   if (due.length === 0) {
@@ -133,6 +170,16 @@ async function processQueue() {
     }
   }
 }
+
+// Keep DB connection alive — Supabase free tier auto-suspends after ~5 min inactivity.
+// Ping every 4 minutes to prevent connection drops between cron runs.
+setInterval(async () => {
+  try {
+    await prisma.$queryRaw`SELECT 1`
+  } catch {
+    // Ignore — the next cron run will reconnect automatically
+  }
+}, 4 * 60 * 1000)
 
 // Run every 30 seconds
 log('🚀 Scheduler worker started — polling every 30 seconds')

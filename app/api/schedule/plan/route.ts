@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { generateScheduleJobs, validateSlot, type SlotConfig } from '@/lib/scheduleEngine'
+import { generateScheduleJobs, validateSlot, localToUtc, type SlotConfig } from '@/lib/scheduleEngine'
 
 export async function POST(req: Request) {
   try {
@@ -97,14 +97,17 @@ export async function POST(req: Request) {
         )
       )
 
-      // Build slot id map: slotIndex → DB slot id
+      // Build slot id map: slotIndex (sorted position) → DB slot id
+      // IMPORTANT: must use the same sort as generateScheduleJobs — timezone-aware UTC via localToUtc()
+      // Using server local time here caused wrong scheduleSlotId assignments on Render (UTC server)
       const slotIdByIndex: Record<number, string> = {}
-      // Sort slots chronologically (same order as generateScheduleJobs)
       const sortedSlotIndices = [...slots.keys()].sort((a, b) => {
-        const ta = new Date(`${slots[a].scheduledDate}T${slots[a].startTime}`).getTime()
-        const tb = new Date(`${slots[b].scheduledDate}T${slots[b].startTime}`).getTime()
+        const ta = localToUtc(slots[a].scheduledDate, slots[a].startTime, tz).getTime()
+        const tb = localToUtc(slots[b].scheduledDate, slots[b].startTime, tz).getTime()
         return ta - tb
       })
+      // sortedSlotIndices[i] = original slot array index that lands at sorted position i
+      // createdSlots[originalIndex] = the DB slot for that original position
       sortedSlotIndices.forEach((originalIndex, sortedPosition) => {
         slotIdByIndex[sortedPosition] = createdSlots[originalIndex].id
       })
