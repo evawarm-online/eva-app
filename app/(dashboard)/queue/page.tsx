@@ -137,10 +137,10 @@ export default function QueuePage() {
     if (filterStatus) params.set('status', filterStatus)
     if (filterClient) params.set('clientId', filterClient)
     if (filterDate) params.set('date', filterDate)
-    params.set('limit', '100')
+    params.set('limit', '200') // show up to 200 emails
 
     const [q, cl] = await Promise.all([
-      fetch(`/api/scheduled-emails?${params}`).then(r => r.json()),
+      fetch(`/api/scheduled-emails?${params}`, { cache: 'no-store' }).then(r => r.json()),
       fetch('/api/clients').then(r => r.json()),
     ])
     setEmails(q.emails || [])
@@ -226,12 +226,26 @@ export default function QueuePage() {
             {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
           <input className="form-input" type="date" value={filterDate} onChange={e => setFilterDate(e.target.value)} style={{ width: 160 }} />
+          {/* Quick Today filter — sets date to today in YYYY-MM-DD (local) */}
+          <button
+            className={`btn btn-ghost btn-sm`}
+            style={filterDate === new Date().toLocaleDateString('en-CA') ? { background: 'var(--accent)', color: '#fff' } : {}}
+            onClick={() => {
+              const today = new Date().toLocaleDateString('en-CA') // YYYY-MM-DD
+              setFilterDate(prev => prev === today ? '' : today)
+            }}
+          >
+            Today
+          </button>
           {(filterStatus || filterClient || filterDate) && (
             <button className="btn btn-ghost btn-sm" onClick={() => { setFilterStatus(''); setFilterClient(''); setFilterDate('') }}>
               Clear filters
             </button>
           )}
-          <span className="text-muted text-sm" style={{ marginLeft: 'auto' }}>Auto-refreshes every 10s</span>
+          <button className="btn btn-ghost btn-sm" style={{ marginLeft: 'auto' }} onClick={() => { setLoading(true); fetchQueue() }}>
+            🔄 Refresh
+          </button>
+          <span className="text-muted text-sm">Auto-refreshes every 10s</span>
         </div>
 
         {loading ? <div className="empty-state"><div className="spinner" /></div> : (

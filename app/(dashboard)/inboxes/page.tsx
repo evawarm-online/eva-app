@@ -8,6 +8,136 @@ interface Client { id: string; name: string }
 interface Group { id: string; name: string; clientId: string; client: { name: string }; _count: { inboxes: number } }
 interface Inbox { id: string; email: string; clientId: string; groupId?: string; provider: string; connectionStatus: string; status: string; isDemo: boolean; lastChecked?: string; oauthTokenJson?: string | null; group?: { name: string } }
 
+// ── Bulk Import Modal ─────────────────────────────────────────────────────────
+function BulkImportModal({ clients, groups, onClose, onSave }: {
+  clients: Client[]
+  groups: Group[]
+  onClose: () => void
+  onSave: () => void
+}) {
+  const { toast } = useToast()
+  const [clientId, setClientId] = useState('')
+  const [groupId, setGroupId] = useState('')
+  const [provider, setProvider] = useState('demo')
+  const [rawEmails, setRawEmails] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [result, setResult] = useState<{ created: number; skipped: number; errors: string[] } | null>(null)
+
+  const filteredGroups = groups.filter(g => g.clientId === clientId)
+
+  // Parse raw textarea: one email per line, trim whitespace, skip blanks/headers
+  const parsedEmails = rawEmails
+    .split(/[\n,]+/)
+    .map(e => e.trim().toLowerCase())
+    .filter(e => e.includes('@') && e.length > 3)
+
+  const handleImport = async () => {
+    if (!clientId) { toast('Select a client first', 'error'); return }
+    if (parsedEmails.length === 0) { toast('No valid emails found', 'error'); return }
+    setSaving(true)
+    setResult(null)
+    try {
+      const inboxes = parsedEmails.map(email => ({
+        email,
+        clientId,
+        groupId: groupId || undefined,
+        provider,
+        isDemo: provider === 'demo',
+      }))
+      const res = await fetch('/api/inboxes/bulk', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ inboxes }),
+      })
+      const data = await res.json()
+      if (!res.ok) { toast(data.error || 'Import failed', 'error'); return }
+      setResult(data)
+      toast(`✅ ${data.created} imported, ${data.skipped} skipped`, 'success')
+      onSave()
+    } catch { toast('Network error', 'error') }
+    finally { setSaving(false) }
+  }
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal modal-lg" onClick={e => e.stopPropagation()}>
+        <div className="modal-header">
+          <h2 className="modal-title">📋 Bulk Import Inboxes</h2>
+          <button className="btn btn-ghost" onClick={onClose}>✕</button>
+        </div>
+        <div className="modal-body">
+          <div className="two-col" style={{ marginBottom: 16 }}>
+            <div className="form-group">
+              <label className="form-label">Client *</label>
+              <select className="form-select" value={clientId} onChange={e => { setClientId(e.target.value); setGroupId('') }}>
+                <option value="">Select client...</option>
+                {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </div>
+            <div className="form-group">
+              <label className="form-label">Group (optional)</label>
+              <select className="form-select" value={groupId} onChange={e => setGroupId(e.target.value)} disabled={!clientId}>
+                <option value="">No group</option>
+                {filteredGroups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
+              </select>
+            </div>
+          </div>
+
+          <div className="form-group" style={{ marginBottom: 16 }}>
+            <label className="form-label">Provider</label>
+            <select className="form-select" style={{ maxWidth: 200 }} value={provider} onChange={e => setProvider(e.target.value)}>
+              <option value="demo">Demo (no real emails)</option>
+              <option value="gmail">Gmail OAuth (each must be connected after)</option>
+            </select>
+          </div>
+
+          <div className="form-group">
+            <label className="form-label">
+              Email Addresses *
+              <span className="text-muted" style={{ fontWeight: 400, marginLeft: 8 }}>
+                — one per line, or comma-separated. Max 200.
+              </span>
+            </label>
+            <textarea
+              className="form-input"
+              rows={10}
+              style={{ fontFamily: 'monospace', fontSize: 13, resize: 'vertical' }}
+              placeholder={`sender1@gmail.com\nsender2@gmail.com\nsender3@gmail.com`}
+              value={rawEmails}
+              onChange={e => setRawEmails(e.target.value)}
+            />
+            <div className="text-muted text-sm" style={{ marginTop: 4 }}>
+              {parsedEmails.length} valid email{parsedEmails.length !== 1 ? 's' : ''} detected
+            </div>
+          </div>
+
+          {result && (
+            <div className={`${result.errors.length > 0 ? 'warning-box' : 'info-box'}`} style={{ marginTop: 12 }}>
+              <strong>Import complete:</strong> {result.created} created · {result.skipped} already existed (skipped)
+              {result.errors.length > 0 && (
+                <div style={{ marginTop: 8, color: 'var(--danger)' }}>
+                  Errors: {result.errors.join(', ')}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+        <div className="modal-footer">
+          <button className="btn btn-secondary" onClick={onClose}>Close</button>
+          <button
+            className="btn btn-primary"
+            onClick={handleImport}
+            disabled={saving || parsedEmails.length === 0 || !clientId}
+          >
+            {saving ? <><span className="spinner" /> Importing...</> : `Import ${parsedEmails.length} Inbox${parsedEmails.length !== 1 ? 'es' : ''}`}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+
 function InboxModal({ inbox, clients, groups, onClose, onSave }: {
   inbox: Partial<Inbox> | null
   clients: Client[]
@@ -141,6 +271,7 @@ function InboxesContent() {
   const [groups, setGroups] = useState<Group[]>([])
   const [loading, setLoading] = useState(true)
   const [modal, setModal] = useState<Partial<Inbox> | null | false>(false)
+  const [showBulkModal, setShowBulkModal] = useState(false)
   const [filterClient, setFilterClient] = useState('')
 
   useEffect(() => {
@@ -191,7 +322,10 @@ function InboxesContent() {
             <option value="">All clients</option>
             {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
-          <button className="btn btn-primary" onClick={() => setModal({})}>+ Add Inbox</button>
+          <div className="flex gap-2" style={{ marginLeft: 'auto' }}>
+            <button className="btn btn-secondary" onClick={() => setShowBulkModal(true)}>📋 Bulk Import</button>
+            <button className="btn btn-primary" onClick={() => setModal({})}>+ Add Inbox</button>
+          </div>
         </div>
 
         {loading ? <div className="empty-state"><div className="spinner" /></div> : (
@@ -273,6 +407,9 @@ function InboxesContent() {
       </div>
       {modal !== false && (
         <InboxModal inbox={modal} clients={clients} groups={groups} onClose={() => setModal(false)} onSave={fetchAll} />
+      )}
+      {showBulkModal && (
+        <BulkImportModal clients={clients} groups={groups} onClose={() => setShowBulkModal(false)} onSave={fetchAll} />
       )}
     </>
   )
