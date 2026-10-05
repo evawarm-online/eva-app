@@ -66,85 +66,85 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'No email jobs were generated.' }, { status: 400 })
     }
 
-    // Create everything in a single transaction
-    const result = await prisma.$transaction(async (tx) => {
-      // 1. Create the SchedulePlan
-      const plan = await tx.schedulePlan.create({
+    // NOTE: prisma.$transaction() (both array and async forms) are incompatible with
+    // PgBouncer in transaction pooling mode (Supabase port 6543).
+    // We use sequential plain Prisma calls instead.
+
+    // 1. Create the SchedulePlan
+    const plan = await prisma.schedulePlan.create({
+      data: {
+        name: planName.trim(),
+        clientId,
+        groupId: groupId || null,
+        timezone: tz,
+        status: 'Scheduled',
+      },
+    })
+
+    // 2. Create ScheduleSlots one-by-one (sequential to preserve order)
+    const createdSlots: Awaited<ReturnType<typeof prisma.scheduleSlot.create>>[] = []
+    for (let i = 0; i < slots.length; i++) {
+      const slot: SlotConfig = slots[i]
+      const created = await prisma.scheduleSlot.create({
         data: {
-          name: planName.trim(),
-          clientId,
-          groupId: groupId || null,
-          timezone: tz,
+          schedulePlanId: plan.id,
+          slotNumber: i + 1,
+          scheduledDate: slot.scheduledDate,
+          startTime: slot.startTime,
+          emailCount: slot.emailCount,
+          intervalMinutes: slot.intervalMinutes || 0,
+          messageSetId: slot.messageSetId || null,
+          usePlanSenders: true,
+          usePlanRecipients: true,
           status: 'Scheduled',
         },
       })
+      createdSlots.push(created)
+    }
 
-      // 2. Create ScheduleSlots
-      const createdSlots = await Promise.all(
-        slots.map((slot: SlotConfig, i: number) =>
-          tx.scheduleSlot.create({
-            data: {
-              schedulePlanId: plan.id,
-              slotNumber: i + 1,
-              scheduledDate: slot.scheduledDate,
-              startTime: slot.startTime,
-              emailCount: slot.emailCount,
-              intervalMinutes: slot.intervalMinutes || 0,
-              messageSetId: slot.messageSetId || null,
-              usePlanSenders: true,
-              usePlanRecipients: true,
-              status: 'Scheduled',
-            },
-          })
-        )
-      )
-
-      // Build slot id map: slotIndex (sorted position) → DB slot id
-      // IMPORTANT: must use the same sort as generateScheduleJobs — timezone-aware UTC via localToUtc()
-      // Using server local time here caused wrong scheduleSlotId assignments on Render (UTC server)
-      const slotIdByIndex: Record<number, string> = {}
-      const sortedSlotIndices = [...slots.keys()].sort((a, b) => {
-        const ta = localToUtc(slots[a].scheduledDate, slots[a].startTime, tz).getTime()
-        const tb = localToUtc(slots[b].scheduledDate, slots[b].startTime, tz).getTime()
-        return ta - tb
-      })
-      // sortedSlotIndices[i] = original slot array index that lands at sorted position i
-      // createdSlots[originalIndex] = the DB slot for that original position
-      sortedSlotIndices.forEach((originalIndex, sortedPosition) => {
-        slotIdByIndex[sortedPosition] = createdSlots[originalIndex].id
-      })
-
-      // 3. Create ScheduledEmail records
-      const emailMsgSetId = (job: typeof jobs[number]) => job.messageSetId
-
-      const emails = await Promise.all(
-        jobs.map(job =>
-          tx.scheduledEmail.create({
-            data: {
-              clientId,
-              groupId: groupId || null,
-              inboxId: job.inboxId,
-              recipientId: job.recipientId,
-              messageSetId: emailMsgSetId(job),
-              scheduledAt: new Date(job.scheduledAt),
-              status: 'Scheduled',
-              schedulePlanId: plan.id,
-              scheduleSlotId: slotIdByIndex[job.slotIndex] || null,
-            },
-          })
-        )
-      )
-
-      // 4. Log activity
-      await tx.activityLog.create({
-        data: {
-          message: `Schedule plan "${planName.trim()}" created: ${slots.length} slot(s), ${emails.length} email(s) queued`,
-          level: 'info',
-        },
-      })
-
-      return { plan, slots: createdSlots, emails }
+    // Build slot id map: slotIndex (sorted position) → DB slot id
+    // IMPORTANT: must use the same sort as generateScheduleJobs — timezone-aware UTC via localToUtc()
+    // Using server local time here caused wrong scheduleSlotId assignments on Render (UTC server)
+    const slotIdByIndex: Record<number, string> = {}
+    const sortedSlotIndices = [...slots.keys()].sort((a, b) => {
+      const ta = localToUtc(slots[a].scheduledDate, slots[a].startTime, tz).getTime()
+      const tb = localToUtc(slots[b].scheduledDate, slots[b].startTime, tz).getTime()
+      return ta - tb
     })
+    sortedSlotIndices.forEach((originalIndex, sortedPosition) => {
+      slotIdByIndex[sortedPosition] = createdSlots[originalIndex].id
+    })
+
+    // 3. Create ScheduledEmail records with createMany (single SQL INSERT)
+    await prisma.scheduledEmail.createMany({
+      data: jobs.map(job => ({
+        clientId,
+        groupId: groupId || null,
+        inboxId: job.inboxId,
+        recipientId: job.recipientId,
+        messageSetId: job.messageSetId,
+        scheduledAt: new Date(job.scheduledAt),
+        status: 'Scheduled',
+        schedulePlanId: plan.id,
+        scheduleSlotId: slotIdByIndex[job.slotIndex] || null,
+      })),
+    })
+
+    // Fetch emails back to get their IDs
+    const emails = await prisma.scheduledEmail.findMany({
+      where: { schedulePlanId: plan.id },
+      select: { id: true },
+    })
+
+    // 4. Log activity
+    await prisma.activityLog.create({
+      data: {
+        message: `Schedule plan "${planName.trim()}" created: ${slots.length} slot(s), ${emails.length} email(s) queued`,
+        level: 'info',
+      },
+    })
+
+    const result = { plan, slots: createdSlots, emails }
 
     return NextResponse.json({
       planId: result.plan.id,

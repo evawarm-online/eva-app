@@ -51,11 +51,10 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
       }, { status: 409 })
     }
 
-    // Delete associated scheduled emails first (Supabase FK constraint), then inbox
-    await prisma.$transaction([
-      prisma.scheduledEmail.deleteMany({ where: { inboxId: id } }),
-      prisma.inbox.delete({ where: { id } }),
-    ])
+    // Delete associated scheduled emails first (Supabase FK constraint), then inbox.
+    // Sequential plain calls instead of $transaction([]) — PgBouncer-compatible.
+    await prisma.scheduledEmail.deleteMany({ where: { inboxId: id } })
+    await prisma.inbox.delete({ where: { id } })
 
     await prisma.activityLog.create({
       data: {
