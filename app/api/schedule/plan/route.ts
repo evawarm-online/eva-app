@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { generateScheduleJobs, validateSlot, localToUtc, type SlotConfig } from '@/lib/scheduleEngine'
+import { generateScheduleJobs, validateSlot, localToUtc, type SlotConfig, type SendMode } from '@/lib/scheduleEngine'
 
 export async function POST(req: Request) {
   try {
@@ -14,7 +14,9 @@ export async function POST(req: Request) {
       messageSetId,
       timezone,
       slots,
+      sendMode,
     } = body
+    const mode: SendMode = sendMode === 'broadcast' ? 'broadcast' : 'roundrobin'
 
     // Validation
     if (!planName?.trim()) return NextResponse.json({ error: 'Plan name is required' }, { status: 400 })
@@ -58,7 +60,7 @@ export async function POST(req: Request) {
     // Generate jobs deterministically
     const inboxEntries = inboxes.map(i => ({ id: i.id, email: i.email }))
     const recipientEntries = recipients.map(r => ({ id: r.id, email: r.email }))
-    const jobs = generateScheduleJobs(slots, inboxEntries, recipientEntries, messageSetId, tz)
+    const jobs = generateScheduleJobs(slots, inboxEntries, recipientEntries, messageSetId, tz, mode)
 
     if (jobs.length === 0) {
       return NextResponse.json({ error: 'No email jobs were generated.' }, { status: 400 })

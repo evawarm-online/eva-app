@@ -94,12 +94,22 @@ export function localToUtc(date: string, time: string, timezone: string): Date {
  * @param timezone        IANA timezone string e.g. "Asia/Kolkata"
  * @returns               Array of PreviewJob, chronologically ordered
  */
+/**
+ * Send mode:
+ *   'roundrobin' — default. Each recipient gets exactly one email from a rotating sender.
+ *                  3 senders + 2 recipients = 2 emails.
+ *   'broadcast'  — every sender sends to every recipient.
+ *                  3 senders + 2 recipients = 6 emails (full matrix).
+ */
+export type SendMode = 'roundrobin' | 'broadcast'
+
 export function generateScheduleJobs(
   slots: SlotConfig[],
   inboxes: InboxEntry[],
   recipients: RecipientEntry[],
   defaultMsgSetId: string,
-  timezone: string
+  timezone: string,
+  sendMode: SendMode = 'roundrobin'
 ): PreviewJob[] {
   if (!slots.length || !inboxes.length || !recipients.length) return []
 
@@ -111,6 +121,42 @@ export function generateScheduleJobs(
   })
 
   const jobs: PreviewJob[] = []
+
+  if (sendMode === 'broadcast') {
+    // ── BROADCAST MODE ────────────────────────────────────────────────────────
+    // Every inbox sends to every recipient. Total = inboxes × recipients × slots.
+    // Jobs are sequenced globally: inbox1→recip1, inbox1→recip2, inbox2→recip1 ...
+    // Each job is spaced by intervalMinutes from the slot's start time.
+    for (let si = 0; si < sorted.length; si++) {
+      const slot = sorted[si]
+      const msgSetId = slot.messageSetId || defaultMsgSetId
+      const baseUtc = localToUtc(slot.scheduledDate, slot.startTime, timezone)
+      const intervalMs = (slot.intervalMinutes || 0) * 60 * 1000
+      let jobSeq = 0 // sequential index within this slot for time offset
+
+      for (let ii = 0; ii < inboxes.length; ii++) {
+        for (let ri = 0; ri < recipients.length; ri++) {
+          const scheduledAt = new Date(baseUtc.getTime() + jobSeq * intervalMs)
+          jobs.push({
+            slotIndex: si,
+            slotId: slot.slotId,
+            jobIndex: jobs.length,
+            inboxId: inboxes[ii].id,
+            inboxEmail: inboxes[ii].email,
+            recipientId: recipients[ri].id,
+            recipientEmail: recipients[ri].email,
+            messageSetId: msgSetId,
+            scheduledAt: scheduledAt.toISOString(),
+          })
+          jobSeq++
+        }
+      }
+    }
+    return jobs
+  }
+
+  // ── ROUND-ROBIN MODE (default) ────────────────────────────────────────────
+  // Each recipient gets exactly one email from a rotating sender.
   let recipientIndex = 0
   let inboxIndex = 0
 

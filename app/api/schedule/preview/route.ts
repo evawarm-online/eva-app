@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { generateScheduleJobs, validateSlot, detectConflicts, type SlotConfig } from '@/lib/scheduleEngine'
+import { generateScheduleJobs, validateSlot, detectConflicts, type SlotConfig, type SendMode } from '@/lib/scheduleEngine'
 
 export async function POST(req: Request) {
   try {
@@ -12,6 +12,7 @@ export async function POST(req: Request) {
       recipientIds,
       messageSetId,
       timezone,
+      sendMode,  // 'roundrobin' | 'broadcast'
       slots, // new multi-slot format: SlotConfig[]
       // Legacy single-slot format (backward compat)
       startDate,
@@ -19,6 +20,7 @@ export async function POST(req: Request) {
       intervalMinutes,
       count,
     } = body
+    const mode: SendMode = sendMode === 'broadcast' ? 'broadcast' : 'roundrobin'
 
     // Validation — common fields
     if (!clientId) return NextResponse.json({ error: 'Client is required' }, { status: 400 })
@@ -71,7 +73,7 @@ export async function POST(req: Request) {
       // Generate jobs
       const inboxEntries = inboxes.map(i => ({ id: i.id, email: i.email }))
       const recipientEntries = recipients.map(r => ({ id: r.id, email: r.email }))
-      const jobs = generateScheduleJobs(slots, inboxEntries, recipientEntries, messageSetId, tz)
+      const jobs = generateScheduleJobs(slots, inboxEntries, recipientEntries, messageSetId, tz, mode)
 
       if (jobs.length === 0) {
         return NextResponse.json({ error: 'No email jobs were generated. Check slot email counts.' }, { status: 400 })
@@ -100,6 +102,7 @@ export async function POST(req: Request) {
         lastScheduled: dates[dates.length - 1],
         conflicts,
         intervalMinutes: 0,
+        sendMode: mode,
       })
     }
 
@@ -117,7 +120,7 @@ export async function POST(req: Request) {
 
     const inboxEntries = inboxes.map(i => ({ id: i.id, email: i.email }))
     const recipientEntries = recipients.map(r => ({ id: r.id, email: r.email }))
-    const jobs = generateScheduleJobs([legacySlot], inboxEntries, recipientEntries, messageSetId, tz)
+    const jobs = generateScheduleJobs([legacySlot], inboxEntries, recipientEntries, messageSetId, tz, mode)
 
     const preview = jobs.map(j => ({
       ...j,
