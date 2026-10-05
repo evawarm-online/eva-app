@@ -3,13 +3,19 @@ import { prisma } from '@/lib/prisma'
 import { buildHtmlBody, buildRawGmailMessage } from '@/worker/providers/emailBuilder'
 
 /**
- * GET  /api/cron/run  — called by Vercel Cron (auto-injects Authorization header)
- * POST /api/cron/run  — called by Render Cron Job service
+ * GET  /api/cron/run  — called by cron-job.org (GET request, every 1 minute)
+ * POST /api/cron/run  — also accepted (both methods work)
  *
  * Security: Caller must pass `Authorization: Bearer <CRON_SECRET>` header.
- * Render Cron Jobs do NOT auto-inject auth — configure the header in Render:
- *   Header Name:  Authorization
- *   Header Value: Bearer <your-CRON_SECRET-value>
+ *
+ * cron-job.org setup:
+ *   URL:     https://<your-render-app>.onrender.com/api/cron/run
+ *   Method:  GET
+ *   Headers: Authorization = Bearer <CRON_SECRET>    ← REQUIRED
+ *   Schedule: every 1 minute (* * * * *)
+ *
+ * CRON_SECRET must also be set as an environment variable in Render dashboard.
+ * Without it, every call returns 401 and NO emails will ever be sent.
  */
 
 function isAuthorized(req: Request): boolean {
