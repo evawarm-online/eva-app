@@ -308,6 +308,46 @@ function InboxesContent() {
     fetchAll()
   }
 
+  const deleteInbox = async (inbox: Inbox) => {
+    // First attempt — check if safe to delete
+    if (!confirm(`Delete inbox "${inbox.email}"?\n\nThis will also remove all associated email records from the queue.`)) return
+
+    const res = await fetch(`/api/inboxes/${inbox.id}`, { method: 'DELETE' })
+    const data = await res.json()
+
+    if (res.status === 409) {
+      // Has active Scheduled/Processing emails — ask to force
+      const confirmForce = confirm(
+        `⚠️ Warning: ${data.activeCount} email(s) are still Scheduled or Processing for this inbox.\n\n` +
+        `Force deleting will permanently remove this inbox AND all ${data.totalCount} associated email records.\n\n` +
+        `Click OK to force delete anyway.`
+      )
+      if (!confirmForce) return
+      const forceRes = await fetch(`/api/inboxes/${inbox.id}?force=true`, { method: 'DELETE' })
+      if (!forceRes.ok) {
+        const err = await forceRes.json()
+        toast(err.error || 'Delete failed', 'error')
+        return
+      }
+      toast(`Inbox and ${data.totalCount} email record(s) deleted`, 'success')
+      fetchAll()
+      return
+    }
+
+    if (!res.ok) {
+      toast(data.error || 'Delete failed', 'error')
+      return
+    }
+
+    toast(
+      data.deletedEmails > 0
+        ? `Inbox deleted (${data.deletedEmails} email record(s) also removed)`
+        : 'Inbox deleted',
+      'success'
+    )
+    fetchAll()
+  }
+
   const filtered = filterClient ? inboxes.filter(i => i.clientId === filterClient) : inboxes
 
   return (
@@ -390,6 +430,13 @@ function InboxesContent() {
                           {ix.connectionStatus === 'demo_connected' && (
                             <span className="text-success text-sm">✓ Demo Active</span>
                           )}
+                          <button
+                            className="btn btn-ghost btn-sm"
+                            style={{ color: '#ef4444', fontSize: 11 }}
+                            onClick={() => deleteInbox(ix)}
+                          >
+                            🗑 Delete
+                          </button>
                         </div>
                       </td>
                     </tr>
