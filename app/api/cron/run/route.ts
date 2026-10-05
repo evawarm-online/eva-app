@@ -207,13 +207,16 @@ async function runCron() {
 }
 
 export async function GET(req: Request) {
+  const now = new Date()
+  console.log(`[CRON GET] Triggered at ${now.toISOString()} (UTC)`)
   if (!isAuthorized(req)) {
+    console.error('[CRON GET] Unauthorized — check CRON_SECRET env var and Authorization header')
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
   try {
     const result = await runCron()
     console.log('[CRON GET]', JSON.stringify(result))
-    return NextResponse.json(result)
+    return NextResponse.json({ ...result, serverTime: now.toISOString() })
   } catch (e) {
     console.error('[CRON] Unhandled error:', e)
     return NextResponse.json({ error: String(e) }, { status: 500 })
@@ -222,13 +225,16 @@ export async function GET(req: Request) {
 
 // POST support — Render Cron Jobs send POST requests by default
 export async function POST(req: Request) {
+  const now = new Date()
+  console.log(`[CRON POST] Triggered at ${now.toISOString()} (UTC)`)
   if (!isAuthorized(req)) {
+    console.error('[CRON POST] Unauthorized — check CRON_SECRET env var and Authorization header')
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
   try {
     const result = await runCron()
     console.log('[CRON POST]', JSON.stringify(result))
-    return NextResponse.json(result)
+    return NextResponse.json({ ...result, serverTime: now.toISOString() })
   } catch (e) {
     console.error('[CRON] Unhandled error:', e)
     return NextResponse.json({ error: String(e) }, { status: 500 })

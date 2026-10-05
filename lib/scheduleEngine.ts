@@ -203,8 +203,8 @@ export function generateDateRange(
   weekdays: number[]
 ): string[] {
   const dates: string[] = []
-  const current = new Date(startDate + 'T00:00:00')
-  const end = new Date(endDate + 'T00:00:00')
+  const current = new Date(startDate + 'T00:00:00Z') // explicit UTC — avoids off-by-one on Render (UTC server)
+  const end = new Date(endDate + 'T00:00:00Z')
 
   while (current <= end) {
     if (weekdays.includes(current.getDay())) {

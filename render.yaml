@@ -1,0 +1,33 @@
+services:
+  # ── Next.js Web App ──────────────────────────────────────────────────────
+  - type: web
+    name: bulk-email-saas
+    runtime: node
+    plan: free          # upgrade to 'starter' to avoid spin-down
+    buildCommand: npm ci && npm run build
+    startCommand: npm run start
+    envVars:
+      # ── Supabase ──────────────────────────────────────────────────────
+      - key: DATABASE_URL
+        sync: false     # set manually in Render dashboard
+      - key: DIRECT_URL
+        sync: false
+      # ── Auth ──────────────────────────────────────────────────────────
+      - key: NEXTAUTH_SECRET
+        sync: false
+      - key: NEXTAUTH_URL
+        sync: false     # MUST be your Render app URL e.g. https://bulk-email-saas.onrender.com
+      # ── Gmail OAuth ───────────────────────────────────────────────────
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_REDIRECT_URI
+        sync: false     # MUST be https://<render-url>/api/auth/callback/google
+      # ── App ───────────────────────────────────────────────────────────
+      - key: APP_BASE_URL
+        sync: false     # your Render URL for tracking pixels
+      - key: CRON_SECRET
+        sync: false     # MUST match the cron job header below
+      - key: NODE_ENV
+        value: production

@@ -19,8 +19,16 @@ if (!dbUrl) {
   process.exit(1)
 }
 
+// Add connection timeouts so Supabase cold-start doesn't silently hang
+function addWorkerParam(url: string, param: string): string {
+  return url.includes(param) ? url : url + (url.includes('?') ? '&' : '?') + param
+}
+let workerDbUrl = dbUrl
+workerDbUrl = addWorkerParam(workerDbUrl, 'connection_timeout=30')
+workerDbUrl = addWorkerParam(workerDbUrl, 'pool_timeout=30')
+
 const prisma = new PrismaClient({
-  datasources: { db: { url: dbUrl } },
+  datasources: { db: { url: workerDbUrl } },
   log: ['error', 'warn'],
 })
 
