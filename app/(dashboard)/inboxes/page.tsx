@@ -273,6 +273,7 @@ function InboxesContent() {
   const [modal, setModal] = useState<Partial<Inbox> | null | false>(false)
   const [showBulkModal, setShowBulkModal] = useState(false)
   const [filterClient, setFilterClient] = useState('')
+  const [filterGroup, setFilterGroup] = useState('')
 
   useEffect(() => {
     const success = searchParams.get('success')
@@ -348,7 +349,16 @@ function InboxesContent() {
     fetchAll()
   }
 
-  const filtered = filterClient ? inboxes.filter(i => i.clientId === filterClient) : inboxes
+  // Groups available for the selected client filter
+  const filterableGroups = filterClient
+    ? groups.filter(g => g.clientId === filterClient)
+    : groups
+
+  const filtered = inboxes.filter(i => {
+    if (filterClient && i.clientId !== filterClient) return false
+    if (filterGroup && i.groupId !== filterGroup) return false
+    return true
+  })
 
   return (
     <>
@@ -358,11 +368,28 @@ function InboxesContent() {
       </div>
       <div className="page-body">
         <div className="filters-bar">
-          <select className="form-select" value={filterClient} onChange={e => setFilterClient(e.target.value)}>
+          <select className="form-select" value={filterClient} onChange={e => { setFilterClient(e.target.value); setFilterGroup('') }}>
             <option value="">All clients</option>
             {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
-          <div className="flex gap-2" style={{ marginLeft: 'auto' }}>
+          <select
+            className="form-select"
+            value={filterGroup}
+            onChange={e => setFilterGroup(e.target.value)}
+            disabled={filterableGroups.length === 0}
+          >
+            <option value="">All groups</option>
+            {filterableGroups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
+          </select>
+          {(filterClient || filterGroup) && (
+            <button className="btn btn-ghost btn-sm" onClick={() => { setFilterClient(''); setFilterGroup('') }}>
+              Clear
+            </button>
+          )}
+          <span className="text-muted text-sm" style={{ marginLeft: 'auto' }}>
+            {filtered.length} inbox{filtered.length !== 1 ? 'es' : ''}
+          </span>
+          <div className="flex gap-2">
             <button className="btn btn-secondary" onClick={() => setShowBulkModal(true)}>📋 Bulk Import</button>
             <button className="btn btn-primary" onClick={() => setModal({})}>+ Add Inbox</button>
           </div>

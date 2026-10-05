@@ -565,7 +565,13 @@ export default function SchedulePage() {
             </div>
 
             {/* Summary */}
-            <ScheduleSummary slots={slots} timezone={timezone} />
+            <ScheduleSummary
+              slots={slots}
+              timezone={timezone}
+              sendMode={sendMode}
+              inboxCount={selectedInboxes.length}
+              recipientCount={selectedRecipients.length}
+            />
 
             {/* Actions */}
             <div className="flex gap-2" style={{ marginTop: 16, marginBottom: 16 }}>
