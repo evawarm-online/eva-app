@@ -30,9 +30,9 @@ export async function GET(req: Request) {
       where.scheduledAt = { gte: start, lte: end }
     }
 
-    // When sortScheduledFirst=1, sort Scheduled/Processing to top, then by scheduledAt asc
-    // Prisma doesn't support conditional orderBy, so we fetch and sort in JS for this mode.
-    // For normal mode, just sort by scheduledAt asc.
+    // Sort: newest scheduledAt first (desc) — so page 1 always shows the most recent.
+    // When sortScheduledFirst=1: Scheduled/Processing appear at top, then rest newest-first.
+    // Prisma can't do conditional orderBy, so for sortScheduledFirst we fetch all and JS-sort.
     const [total, emails] = await Promise.all([
       prisma.scheduledEmail.count({ where }),
       prisma.scheduledEmail.findMany({
@@ -44,7 +44,7 @@ export async function GET(req: Request) {
           group: { select: { name: true } },
           schedulePlan: { select: { name: true } },
         },
-        orderBy: { scheduledAt: 'asc' },
+        orderBy: { scheduledAt: 'desc' }, // newest first
         skip: sortScheduledFirst ? 0 : (page - 1) * limit,
         take: sortScheduledFirst ? undefined : limit,
       }),
@@ -52,13 +52,15 @@ export async function GET(req: Request) {
 
     let result = emails
     if (sortScheduledFirst) {
-      // Sort: Scheduled/Processing first (by scheduledAt asc), then everything else
+      // Status priority: Scheduled/Processing at top, then Failed, then Sent/Cancelled.
+      // Within each group: newest scheduledAt first (desc).
       const statusOrder: Record<string, number> = { Scheduled: 0, Processing: 1, Failed: 2, Sent: 3, Cancelled: 4 }
       result = [...emails].sort((a, b) => {
         const ao = statusOrder[a.status] ?? 5
         const bo = statusOrder[b.status] ?? 5
         if (ao !== bo) return ao - bo
-        return new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime()
+        // Within same status group: newest first
+        return new Date(b.scheduledAt).getTime() - new Date(a.scheduledAt).getTime()
       })
       // Apply pagination after sort
       result = result.slice((page - 1) * limit, page * limit)
