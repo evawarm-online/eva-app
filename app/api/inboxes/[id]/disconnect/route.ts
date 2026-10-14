@@ -19,7 +19,11 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
     })
 
     await prisma.activityLog.create({
-      data: { message: `Gmail disconnected: ${inbox.email}`, level: 'info' },
+      data: {
+        message: `Gmail disconnected (manual): ${inbox.email}`,
+        level: 'info',
+        category: 'user_action',
+      },
     })
 
     return NextResponse.json({ ok: true })

@@ -9,7 +9,13 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
       where: { id },
       data: { connectionStatus: 'demo_connected', lastChecked: new Date(), provider: 'demo' },
     })
-    await prisma.activityLog.create({ data: { message: `Demo connected: ${inbox.email}`, level: 'info' } })
+    await prisma.activityLog.create({
+      data: {
+        message: `Demo connected: ${inbox.email}`,
+        level: 'info',
+        category: 'user_action',
+      },
+    })
     return NextResponse.json(inbox)
   } catch (e) {
     return NextResponse.json({ error: String(e) }, { status: 500 })

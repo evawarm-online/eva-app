@@ -60,7 +60,7 @@ async function runCron() {
   if (stuckReset.count > 0) {
     console.log(`[CRON] Recovered ${stuckReset.count} stuck Processing email(s)`)
     await prisma.activityLog.create({
-      data: { message: `Recovered ${stuckReset.count} stuck Processing email(s) back to Scheduled`, level: 'warn' },
+      data: { message: `Recovered ${stuckReset.count} stuck Processing email(s) back to Scheduled`, level: 'warning', category: 'system_error' },
     })
   }
 
@@ -111,6 +111,7 @@ async function runCron() {
           data: {
             message: `Sent (demo): ${email.inbox.email} → ${email.recipient.email} | "${email.messageSet.subject}"`,
             level: 'info',
+            category: 'system',
           },
         })
         sent++
@@ -145,6 +146,13 @@ async function runCron() {
               where: { id: email.inboxId },
               data: { connectionStatus: 'disconnected', lastChecked: new Date() },
             }).catch(() => {})
+            await prisma.activityLog.create({
+              data: {
+                message: `Inbox auto-disconnected (token expired/revoked): ${email.inbox.email} — Go to Inboxes to reconnect.`,
+                level: 'error',
+                category: 'system_error',
+              },
+            }).catch(() => {})
             throw new Error(
               refreshMsg.includes('invalid_grant')
                 ? `Gmail authorization revoked for ${email.inbox.email}. Reconnect via Inboxes.`
@@ -176,6 +184,7 @@ async function runCron() {
           data: {
             message: `Sent (gmail): ${email.inbox.email} → ${email.recipient.email} | "${email.messageSet.subject}"`,
             level: 'info',
+            category: 'system',
           },
         })
         sent++
@@ -187,8 +196,9 @@ async function runCron() {
         })
         await prisma.activityLog.create({
           data: {
-            message: `Failed: ${email.inbox.email} → ${email.recipient.email} | No valid email provider`,
+            message: `Failed: ${email.inbox.email} → ${email.recipient.email} | No valid email provider or missing OAuth token`,
             level: 'error',
+            category: 'system_error',
           },
         })
         failed++
@@ -203,6 +213,7 @@ async function runCron() {
         data: {
           message: `Error: ${email.inbox.email} → ${email.recipient.email} | ${message}`,
           level: 'error',
+          category: 'system_error',
         },
       })
       failed++

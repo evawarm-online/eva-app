@@ -8,6 +8,18 @@ interface Stats {
   scheduled: number
   sentToday: number
   failed: number
+  clientStats?: ClientStat[]
+}
+
+interface ClientStat {
+  id: string
+  name: string
+  sent: number
+  failed: number
+  scheduled: number
+  total: number
+  successRate: number
+  topErrors: { reason: string; count: number }[]
 }
 
 interface ScheduledEmail {
@@ -31,6 +43,7 @@ interface ActivityLog {
   id: string
   message: string
   level: string
+  category: string
   createdAt: string
 }
 
@@ -62,16 +75,16 @@ export default function DashboardPage() {
 
   const fetchAll = useCallback(async () => {
     try {
-      const [s, sc, ix, lg] = await Promise.all([
+      const [s, sc, ix, lgRes] = await Promise.all([
         fetch('/api/dashboard/stats').then(r => r.json()),
         fetch('/api/dashboard/schedule-today').then(r => r.json()),
         fetch('/api/inboxes').then(r => r.json()),
-        fetch('/api/activity-log').then(r => r.json()),
+        fetch('/api/activity-log?limit=10').then(r => r.json()),
       ])
       setStats(s)
       setSchedule(Array.isArray(sc) ? sc : [])
       setInboxes(Array.isArray(ix) ? ix : [])
-      setLogs(Array.isArray(lg) ? lg : [])
+      setLogs(Array.isArray(lgRes?.logs) ? lgRes.logs : [])
     } catch (e) {
       console.error(e)
     } finally {
@@ -98,6 +111,8 @@ export default function DashboardPage() {
     <div className="page-header"><div className="page-title loading">Loading dashboard...</div></div>
   )
 
+  const clientStats = stats?.clientStats || []
+
   return (
     <>
       <div className="page-header">
@@ -114,6 +129,73 @@ export default function DashboardPage() {
             </div>
           ))}
         </div>
+
+        {/* Per-Client Success/Failure Stats */}
+        {clientStats.length > 0 && (
+          <div style={{ marginBottom: 24 }}>
+            <div className="section-header">
+              <span className="section-title">Client Performance</span>
+              <span className="text-muted text-sm">All-time sent vs failed</span>
+            </div>
+            <div className="table-wrapper">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Client</th>
+                    <th>Total</th>
+                    <th>Sent</th>
+                    <th>Failed</th>
+                    <th>Scheduled</th>
+                    <th style={{ minWidth: 140 }}>Success Rate</th>
+                    <th>Top Failure Reasons</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {clientStats.map(c => (
+                    <tr key={c.id}>
+                      <td style={{ fontWeight: 600 }}>{c.name}</td>
+                      <td className="td-muted text-center">{c.total}</td>
+                      <td style={{ color: 'var(--success)', fontWeight: 600 }}>{c.sent}</td>
+                      <td style={{ color: c.failed > 0 ? 'var(--danger)' : 'var(--text-muted)', fontWeight: c.failed > 0 ? 600 : 400 }}>{c.failed}</td>
+                      <td className="td-muted text-center">{c.scheduled}</td>
+                      <td>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <div style={{
+                            flex: 1, height: 6, background: 'var(--bg-hover)', borderRadius: 3, overflow: 'hidden',
+                          }}>
+                            <div style={{
+                              width: `${c.successRate}%`, height: '100%', borderRadius: 3,
+                              background: c.successRate >= 80 ? 'var(--success)' : c.successRate >= 50 ? 'var(--warning)' : 'var(--danger)',
+                              transition: 'width 0.4s ease',
+                            }} />
+                          </div>
+                          <span style={{
+                            fontSize: 12, fontWeight: 700, minWidth: 34, textAlign: 'right',
+                            color: c.successRate >= 80 ? 'var(--success)' : c.successRate >= 50 ? 'var(--warning)' : 'var(--danger)',
+                          }}>{c.total === 0 ? '—' : `${c.successRate}%`}</span>
+                        </div>
+                      </td>
+                      <td>
+                        {c.topErrors.length === 0 ? (
+                          <span className="text-muted" style={{ fontSize: 12 }}>—</span>
+                        ) : (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                            {c.topErrors.map((e, i) => (
+                              <div key={i} style={{ fontSize: 11, color: 'var(--danger)', display: 'flex', gap: 4 }}>
+                                <span style={{ fontWeight: 700 }}>×{e.count}</span>
+                                <span style={{ color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 200 }} title={e.reason}>{e.reason}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
 
         <div className="two-col" style={{ gap: 20 }}>
           {/* Today's Schedule */}
@@ -177,12 +259,18 @@ export default function DashboardPage() {
                   </tbody>
                 </table>
               </div>
+              {inboxes.some(ix => ix.connectionStatus === 'disconnected') && (
+                <div className="warning-box" style={{ marginTop: 10, fontSize: 12 }}>
+                  ⚠ Some inboxes are disconnected — Gmail OAuth tokens may have expired. <a href="/inboxes" style={{ color: 'var(--warning)', textDecoration: 'underline' }}>Reconnect in Inboxes →</a>
+                </div>
+              )}
             </div>
 
-            {/* Activity Log */}
+            {/* Activity Log preview */}
             <div>
               <div className="section-header">
-                <span className="section-title">Activity Log</span>
+                <span className="section-title">Recent Activity</span>
+                <a href="/activity-log" style={{ fontSize: 12, color: 'var(--accent-hover)', textDecoration: 'none' }}>View all →</a>
               </div>
               <div style={{ border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden' }}>
                 {logs.length === 0 ? (
@@ -198,7 +286,7 @@ export default function DashboardPage() {
                     <span style={{ color: log.level === 'error' ? 'var(--danger)' : log.level === 'warning' ? 'var(--warning)' : 'var(--text-muted)', fontSize: 11, flexShrink: 0, marginTop: 1 }}>
                       {new Date(log.createdAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
                     </span>
-                    <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>{log.message}</span>
+                    <span style={{ fontSize: 12, color: log.level === 'error' ? 'var(--danger)' : 'var(--text-secondary)', lineHeight: 1.4 }}>{log.message}</span>
                   </div>
                 ))}
               </div>

@@ -15,6 +15,8 @@ export async function GET() {
       scheduled,
       sentToday,
       failed,
+      // Per-client breakdown
+      clients,
     ] = await Promise.all([
       prisma.client.count({ where: { status: 'active' } }),
       prisma.inbox.count({ where: { connectionStatus: { in: ['connected', 'demo_connected'] }, status: 'active' } }),
@@ -24,7 +26,53 @@ export async function GET() {
         where: { status: 'Sent', sentAt: { gte: today, lt: tomorrow } },
       }),
       prisma.scheduledEmail.count({ where: { status: 'Failed' } }),
+      prisma.client.findMany({
+        where: { status: 'active' },
+        select: {
+          id: true,
+          name: true,
+          scheduledEmails: {
+            select: {
+              status: true,
+              errorMessage: true,
+            },
+          },
+        },
+      }),
     ])
+
+    // Build per-client success/fail breakdown
+    const clientStats = clients.map(c => {
+      const sent = c.scheduledEmails.filter(e => e.status === 'Sent').length
+      const failed = c.scheduledEmails.filter(e => e.status === 'Failed').length
+      const scheduled = c.scheduledEmails.filter(e => e.status === 'Scheduled').length
+      const total = c.scheduledEmails.length
+      const successRate = total > 0 ? Math.round((sent / total) * 100) : 0
+
+      // Collect unique error reasons
+      const errors: Record<string, number> = {}
+      c.scheduledEmails
+        .filter(e => e.status === 'Failed' && e.errorMessage)
+        .forEach(e => {
+          const key = (e.errorMessage || 'Unknown error').slice(0, 80)
+          errors[key] = (errors[key] || 0) + 1
+        })
+      const topErrors = Object.entries(errors)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 3)
+        .map(([reason, count]) => ({ reason, count }))
+
+      return {
+        id: c.id,
+        name: c.name,
+        sent,
+        failed,
+        scheduled,
+        total,
+        successRate,
+        topErrors,
+      }
+    })
 
     return NextResponse.json({
       totalClients,
@@ -33,6 +81,7 @@ export async function GET() {
       scheduled,
       sentToday,
       failed,
+      clientStats,
     })
   } catch (e) {
     return NextResponse.json({ error: String(e) }, { status: 500 })

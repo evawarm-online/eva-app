@@ -682,20 +682,38 @@ tbody td {
   color: var(--danger);
 }
 
-/* Email body viewer */
+/* Email body viewer — professional, left-aligned */
 .email-body {
   background: var(--bg-secondary);
   border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 16px;
-  font-family: 'Courier New', monospace;
-  font-size: 12px;
-  color: var(--text-secondary);
+  border-radius: 10px;
+  padding: 20px 24px;
+  font-family: 'Inter', system-ui, sans-serif;
+  font-size: 14px;
+  color: var(--text-primary);
+  line-height: 1.75;
+  text-align: left;
   white-space: pre-wrap;
   word-break: break-word;
-  max-height: 400px;
+  max-height: 500px;
   overflow-y: auto;
-  line-height: 1.6;
+}
+
+.email-body p { margin-bottom: 10px; }
+.email-body h1, .email-body h2, .email-body h3 {
+  color: var(--text-primary);
+  margin-bottom: 8px;
+  margin-top: 16px;
+}
+.email-body a { color: var(--accent-hover); text-decoration: underline; }
+.email-body ul, .email-body ol { padding-left: 20px; margin-bottom: 10px; }
+.email-body strong { color: var(--text-primary); }
+.email-body blockquote {
+  border-left: 3px solid var(--border);
+  padding-left: 12px;
+  color: var(--text-secondary);
+  font-style: italic;
+  margin: 10px 0;
 }
 
 /* ─────────────────────────────────────────────────────────────

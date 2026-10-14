@@ -141,6 +141,7 @@ export async function POST(req: Request) {
       data: {
         message: `Schedule plan "${planName.trim()}" created: ${slots.length} slot(s), ${emails.length} email(s) queued`,
         level: 'info',
+        category: 'user_action',
       },
     })
 

@@ -31,7 +31,13 @@ export async function POST(req: Request) {
     const inbox = await prisma.inbox.create({
       data: { email, clientId, groupId: groupId || null, provider, connectionStatus, isDemo, lastChecked: new Date() },
     })
-    await prisma.activityLog.create({ data: { message: `Inbox added: ${email}`, level: 'info' } })
+    await prisma.activityLog.create({
+      data: {
+        message: `Inbox added: ${email} (provider: ${provider})`,
+        level: 'info',
+        category: 'user_action',
+      },
+    })
     return NextResponse.json(inbox, { status: 201 })
   } catch (e: unknown) {
     if ((e as { code?: string }).code === 'P2002') return NextResponse.json({ error: 'Inbox already exists' }, { status: 409 })

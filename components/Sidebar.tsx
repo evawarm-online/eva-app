@@ -11,6 +11,7 @@ const navItems = [
   { href: '/content', label: 'Content', icon: '☰' },
   { href: '/schedule', label: 'Schedule', icon: '◷' },
   { href: '/queue', label: 'Queue', icon: '⋮' },
+  { href: '/activity-log', label: 'Activity Log', icon: '📋' },
   { href: '/settings', label: 'Settings', icon: '⚙' },
 ]
 

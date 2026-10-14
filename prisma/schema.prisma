@@ -152,6 +152,7 @@ model ActivityLog {
   id        String   @id @default(cuid())
   message   String
   level     String   @default("info")
+  category  String   @default("system") // "user_action" | "system_error" | "system"
   createdAt DateTime @default(now())
 }
 
