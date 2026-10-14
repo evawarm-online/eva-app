@@ -31,3 +31,8 @@ services:
         sync: false     # MUST match the cron job header below
       - key: NODE_ENV
         value: production
+      # ── Admin Login ────────────────────────────────────────────────────
+      - key: ADMIN_USERNAME
+        sync: false     # your login username (e.g. admin)
+      - key: ADMIN_PASSWORD
+        sync: false     # your login password — use a strong password!

@@ -1,6 +1,6 @@
 'use client'
 import Link from 'next/link'
-import { usePathname } from 'next/navigation'
+import { usePathname, useRouter } from 'next/navigation'
 
 const navItems = [
   { href: '/', label: 'Dashboard', icon: '⊞' },
@@ -17,6 +17,13 @@ const navItems = [
 
 export default function Sidebar() {
   const pathname = usePathname()
+  const router = useRouter()
+
+  const logout = async () => {
+    await fetch('/api/auth/logout', { method: 'POST' })
+    router.push('/login')
+    router.refresh()
+  }
 
   return (
     <aside className="sidebar">
@@ -38,6 +45,19 @@ export default function Sidebar() {
         ))}
       </nav>
       <div className="sidebar-footer">
+        <button
+          onClick={logout}
+          style={{
+            width: '100%', background: 'transparent', border: '1px solid var(--border)',
+            borderRadius: 8, padding: '8px 12px', color: 'var(--text-muted)',
+            fontSize: 12.5, fontWeight: 500, cursor: 'pointer', display: 'flex',
+            alignItems: 'center', gap: 8, marginBottom: 10, transition: 'all 0.15s',
+          }}
+          onMouseEnter={e => { e.currentTarget.style.background = 'var(--danger-light)'; e.currentTarget.style.color = 'var(--danger)'; e.currentTarget.style.borderColor = 'rgba(239,68,68,0.3)' }}
+          onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'var(--text-muted)'; e.currentTarget.style.borderColor = 'var(--border)' }}
+        >
+          <span>🚪</span> Sign Out
+        </button>
         <div className="demo-badge">⚡ Demo Mode</div>
       </div>
     </aside>
