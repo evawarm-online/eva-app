@@ -16,25 +16,48 @@ export function buildHtmlBody(message: string, scheduledEmailId: string): string
   const trackingUrl = `${baseUrl}/api/track/open/${scheduledEmailId}`
 
   // If content is already HTML (from rich text editor), use it directly.
-  // Otherwise treat as plain text: escape special chars and convert newlines.
+  // Otherwise treat as plain text: escape special chars, convert newlines to <p> tags.
   const htmlBody = isHtml(message)
     ? message
     : message
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/\n/g, '<br>')
+        .split(/\n\n+/)
+        .map(para => {
+          const lines = para
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/\n/g, '<br>')
+          return `<p style="margin:0 0 14px 0;text-align:left;">${lines}</p>`
+        })
+        .join('')
 
   return `<!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
 </head>
-<body style="font-family: Arial, sans-serif; font-size: 14px; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
-  <div>${htmlBody}</div>
-  <!-- Tracking pixel: 1x1 transparent image, loads when email is opened -->
-  <img src="${trackingUrl}" width="1" height="1" border="0" alt="" style="display:block;width:1px;height:1px;border:0;margin:0;padding:0;" />
+<body style="margin:0;padding:0;background:#ffffff;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"
+         style="background:#ffffff;">
+    <tr>
+      <td style="padding:32px 40px 32px 40px;">
+        <div style="
+          font-family: Arial, Helvetica, sans-serif;
+          font-size: 15px;
+          line-height: 1.7;
+          color: #1a1a1a;
+          text-align: left;
+          max-width: 600px;
+        ">
+          ${htmlBody}
+        </div>
+        <!-- Tracking pixel -->
+        <img src="${trackingUrl}" width="1" height="1" border="0" alt=""
+             style="display:block;width:1px;height:1px;border:0;margin:0;padding:0;" />
+      </td>
+    </tr>
+  </table>
 </body>
 </html>`
 }
