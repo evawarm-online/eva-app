@@ -34,7 +34,6 @@ function isAuthorized(req: Request): boolean {
 async function runCron() {
   let settings = await prisma.appSettings.findUnique({ where: { id: 'singleton' } })
   if (!settings) {
-    // First run on a fresh DB — seed default settings
     settings = await prisma.appSettings.create({
       data: { id: 'singleton', timezone: 'Asia/Kolkata', emailProvider: 'demo', schedulerActive: true },
     })
@@ -44,6 +43,35 @@ async function runCron() {
   }
 
   const now = new Date()
+
+  // ── STAMP lastCronAt so dashboard can detect cron silence ─────────────────
+  await prisma.appSettings.update({
+    where: { id: 'singleton' },
+    data: { lastCronAt: now },
+  }).catch(() => {}) // non-fatal
+
+  // ── AUTO-RETRY: reset Failed emails with < 3 attempts back to Scheduled ───
+  // This means transient errors (network blip, Gmail rate limit) self-heal
+  // without any manual intervention.
+  const autoRetried = await prisma.scheduledEmail.updateMany({
+    where: {
+      status: 'Failed',
+      attempts: { lt: 3 },
+      // Only retry emails scheduled within the last 48 hours
+      scheduledAt: { gte: new Date(now.getTime() - 48 * 60 * 60 * 1000) },
+    },
+    data: { status: 'Scheduled', errorMessage: null },
+  })
+  if (autoRetried.count > 0) {
+    console.log(`[CRON] Auto-retried ${autoRetried.count} failed email(s)`)
+    await prisma.activityLog.create({
+      data: {
+        message: `Auto-retried ${autoRetried.count} failed email(s) (attempts < 3)`,
+        level: 'info',
+        category: 'system',
+      },
+    }).catch(() => {})
+  }
 
   // ── CRASH RECOVERY ────────────────────────────────────────────────────────
   // Reset emails stuck in 'Processing' for more than 5 minutes back to

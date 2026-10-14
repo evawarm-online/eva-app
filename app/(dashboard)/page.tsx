@@ -9,6 +9,8 @@ interface Stats {
   sentToday: number
   failed: number
   clientStats?: ClientStat[]
+  lastCronAt: string | null
+  schedulerActive: boolean
 }
 
 interface ClientStat {
@@ -113,6 +115,13 @@ export default function DashboardPage() {
 
   const clientStats = stats?.clientStats || []
 
+  // Cron health check
+  const cronSilent = stats?.lastCronAt
+    ? (Date.now() - new Date(stats.lastCronAt).getTime()) > 5 * 60 * 1000
+    : true
+  const cronNeverRan = !stats?.lastCronAt
+  const schedulerPaused = stats?.schedulerActive === false
+
   return (
     <>
       <div className="page-header">
@@ -120,6 +129,28 @@ export default function DashboardPage() {
         <p className="page-subtitle">Overview of your email scheduling operations</p>
       </div>
       <div className="page-body">
+        {/* Cron health banner */}
+        {schedulerPaused && (
+          <div className="error-box" style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span>⛔ <strong>Scheduler is PAUSED</strong> — no emails will send. Go to <a href="/settings" style={{ color: 'var(--danger)', textDecoration: 'underline' }}>Settings</a> and enable the scheduler.</span>
+          </div>
+        )}
+        {!schedulerPaused && cronNeverRan && (
+          <div className="warning-box" style={{ marginBottom: 16 }}>
+            ⚠ <strong>Cron has never run.</strong> Check your cron-job.org setup — the job at <code>/api/cron/run</code> must be active with the correct Authorization header.
+          </div>
+        )}
+        {!schedulerPaused && !cronNeverRan && cronSilent && (
+          <div className="warning-box" style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span>⚠ <strong>Cron hasn&apos;t fired in 5+ minutes.</strong> Last run: {new Date(stats!.lastCronAt!).toLocaleString('en-IN')}. Check cron-job.org — job may be disabled or failing.</span>
+            <a href="/settings" style={{ color: 'var(--warning)', textDecoration: 'underline', fontSize: 12, whiteSpace: 'nowrap', marginLeft: 12 }}>Check Settings →</a>
+          </div>
+        )}
+        {!schedulerPaused && !cronNeverRan && !cronSilent && (
+          <div style={{ marginBottom: 16, padding: '8px 14px', borderRadius: 8, background: 'var(--success-light)', border: '1px solid rgba(34,197,94,0.2)', fontSize: 12, color: 'var(--success)' }}>
+            ✅ <strong>Cron is running.</strong> Last fired: {new Date(stats!.lastCronAt!).toLocaleString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+          </div>
+        )}
         {/* KPI Cards */}
         <div className="kpi-grid">
           {kpis.map(k => (

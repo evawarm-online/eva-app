@@ -15,8 +15,8 @@ export async function GET() {
       scheduled,
       sentToday,
       failed,
-      // Per-client breakdown
       clients,
+      appSettings,
     ] = await Promise.all([
       prisma.client.count({ where: { status: 'active' } }),
       prisma.inbox.count({ where: { connectionStatus: { in: ['connected', 'demo_connected'] }, status: 'active' } }),
@@ -39,6 +39,7 @@ export async function GET() {
           },
         },
       }),
+      prisma.appSettings.findUnique({ where: { id: 'singleton' }, select: { lastCronAt: true, schedulerActive: true } }),
     ])
 
     // Build per-client success/fail breakdown
@@ -82,6 +83,8 @@ export async function GET() {
       sentToday,
       failed,
       clientStats,
+      lastCronAt: appSettings?.lastCronAt ?? null,
+      schedulerActive: appSettings?.schedulerActive ?? true,
     })
   } catch (e) {
     return NextResponse.json({ error: String(e) }, { status: 500 })

@@ -157,9 +157,10 @@ model ActivityLog {
 }
 
 model AppSettings {
-  id              String   @id @default("singleton")
-  timezone        String   @default("Asia/Kolkata")
-  emailProvider   String   @default("demo")
-  schedulerActive Boolean  @default(true)
-  updatedAt       DateTime @updatedAt
+  id              String    @id @default("singleton")
+  timezone        String    @default("Asia/Kolkata")
+  emailProvider   String    @default("demo")
+  schedulerActive Boolean   @default(true)
+  lastCronAt      DateTime? // updated every time cron runs — null = never ran
+  updatedAt       DateTime  @updatedAt
 }
