@@ -26,9 +26,14 @@ export async function GET(req: Request) {
 
   const authUrl = oauth2Client.generateAuthUrl({
     access_type: 'offline',
-    scope: ['https://www.googleapis.com/auth/gmail.send', 'https://www.googleapis.com/auth/userinfo.email'],
+    prompt: 'consent', // CRITICAL: forces Google to always issue a refresh_token
+                       // Without this, reconnecting an already-authorized account
+                       // skips the refresh token → 'No refresh token is set' errors
+    scope: [
+      'https://www.googleapis.com/auth/gmail.send',
+      'https://www.googleapis.com/auth/userinfo.email',
+    ],
     state: inboxId || '',
-    // Don't force consent screen — Google skips it automatically if user already authorized
   })
 
   return NextResponse.redirect(authUrl)

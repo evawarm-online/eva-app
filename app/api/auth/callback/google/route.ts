@@ -44,6 +44,21 @@ export async function GET(req: Request) {
     const gmailEmail = userInfo.data.email
 
     if (inboxId) {
+      // Safety check: if Google didn't return a refresh_token, the inbox will fail in 1 hour.
+      // This should not happen with prompt=consent, but guard against it anyway.
+      if (!tokens.refresh_token) {
+        await prisma.activityLog.create({
+          data: {
+            message: `OAuth warning: No refresh_token returned for ${gmailEmail}. Inbox not connected. Try reconnecting.`,
+            level: 'warning',
+            category: 'system_error',
+          },
+        })
+        return NextResponse.redirect(
+          `${baseUrl}/inboxes?error=${encodeURIComponent(`No refresh token received for ${gmailEmail}. Please try reconnecting — click "Connect Gmail" again and accept all permissions.`)}`
+        )
+      }
+
       // Update the specific inbox with OAuth tokens
       const inbox = await prisma.inbox.findUnique({ where: { id: inboxId } })
       if (inbox) {
@@ -62,7 +77,7 @@ export async function GET(req: Request) {
           },
         })
         await prisma.activityLog.create({
-          data: { message: `Gmail OAuth connected: ${gmailEmail}`, level: 'info' },
+          data: { message: `Gmail OAuth connected: ${gmailEmail}`, level: 'info', category: 'user_action' },
         })
       }
     }
