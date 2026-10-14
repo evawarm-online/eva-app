@@ -167,7 +167,6 @@ export default function QueuePage() {
     if (filterDate) params.set('date', filterDate)
     params.set('limit', String(PAGE_SIZE))
     params.set('page', String(page))
-    params.set('sortScheduledFirst', '1')
 
     const [q, cl] = await Promise.all([
       fetch(`/api/scheduled-emails?${params}`, { cache: 'no-store' }).then(r => r.json()),
@@ -279,7 +278,7 @@ export default function QueuePage() {
           </thead>
           <tbody>
             {rows.map(e => (
-              <tr key={e.id} style={e.status === 'Scheduled' ? { borderLeft: '2px solid var(--accent)' } : {}}>
+              <tr key={e.id}>
                 <td className="font-mono td-muted text-sm" style={{ whiteSpace: 'nowrap' }}>
                   {new Date(e.scheduledAt).toLocaleString('en-IN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
                 </td>
