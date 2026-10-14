@@ -24,6 +24,74 @@
   --sidebar-width: 220px;
 }
 
+/* ── Light Theme ──────────────────────────────────────────────────────── */
+html.light {
+  --bg-primary: #f5f5fa;
+  --bg-secondary: #eeeef6;
+  --bg-card: #ffffff;
+  --bg-hover: #e8e8f2;
+  --border: #d4d4e8;
+  --border-light: #e8e8f2;
+  --text-primary: #1a1a2e;
+  --text-secondary: #4a4a6a;
+  --text-muted: #8888a8;
+  --accent: #6366f1;
+  --accent-hover: #4f51e0;
+  --accent-light: rgba(99, 102, 241, 0.10);
+  --success: #16a34a;
+  --success-light: rgba(22, 163, 74, 0.10);
+  --warning: #d97706;
+  --warning-light: rgba(217, 119, 6, 0.10);
+  --danger: #dc2626;
+  --danger-light: rgba(220, 38, 38, 0.10);
+  --info: #2563eb;
+  --info-light: rgba(37, 99, 235, 0.10);
+}
+
+html.light body {
+  background: var(--bg-primary);
+  color: var(--text-primary);
+}
+
+html.light .sidebar {
+  box-shadow: 1px 0 0 var(--border);
+}
+
+html.light .card,
+html.light .card-sm {
+  box-shadow: 0 1px 4px rgba(0,0,0,0.06);
+}
+
+html.light .kpi-card {
+  box-shadow: 0 1px 4px rgba(0,0,0,0.06);
+}
+
+html.light .btn-primary {
+  box-shadow: 0 2px 8px rgba(99,102,241,0.25);
+}
+
+html.light input,
+html.light select,
+html.light textarea {
+  background: #ffffff;
+  border-color: var(--border);
+  color: var(--text-primary);
+}
+
+html.light input::placeholder,
+html.light textarea::placeholder {
+  color: var(--text-muted);
+}
+
+html.light .table-wrapper {
+  box-shadow: 0 1px 4px rgba(0,0,0,0.05);
+}
+
+html.light tr:hover td {
+  background: var(--bg-hover) !important;
+}
+
+
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
 html, body { height: 100%; }

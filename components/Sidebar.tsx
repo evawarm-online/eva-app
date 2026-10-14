@@ -1,6 +1,7 @@
 'use client'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
+import ThemeToggle from './ThemeToggle'
 
 const navItems = [
   { href: '/', label: 'Dashboard', icon: '⊞' },
@@ -45,6 +46,7 @@ export default function Sidebar() {
         ))}
       </nav>
       <div className="sidebar-footer">
+        <ThemeToggle />
         <button
           onClick={logout}
           style={{
