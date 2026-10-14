@@ -1,10 +1,9 @@
 /**
  * lib/session.ts
  *
- * Lightweight session helpers using Web Crypto API.
- * Works in both Node.js runtime (API routes) and Edge runtime (middleware).
- * Token: base64url(payload) + "." + base64url(HMAC-SHA256)
- * Cookie name: auth_session
+ * Lightweight HMAC-SHA256 session tokens.
+ * Uses ONLY Web Crypto + btoa/atob — works in both Edge (middleware) and Node.js (API routes).
+ * NO Buffer, NO Node.js-only APIs.
  */
 
 export const COOKIE_NAME = 'auth_session'
@@ -13,12 +12,27 @@ const SESSION_MS = 24 * 60 * 60 * 1000 // 24 hours
 const enc = new TextEncoder()
 const dec = new TextDecoder()
 
+/** base64url encode (no Buffer — works in Edge runtime) */
 function toBase64url(buf: ArrayBuffer): string {
-  return Buffer.from(buf).toString('base64url')
+  const bytes = new Uint8Array(buf)
+  let binary = ''
+  for (let i = 0; i < bytes.byteLength; i++) {
+    binary += String.fromCharCode(bytes[i])
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '')
 }
 
+/** base64url decode (no Buffer — works in Edge runtime) */
 function fromBase64url(str: string): ArrayBuffer {
-  return Buffer.from(str, 'base64url').buffer as ArrayBuffer
+  const base64 = str.replace(/-/g, '+').replace(/_/g, '/')
+  const pad = (4 - (base64.length % 4)) % 4
+  const padded = base64 + '='.repeat(pad)
+  const binary = atob(padded)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i)
+  }
+  return bytes.buffer as ArrayBuffer
 }
 
 async function hmacKey(secret: string): Promise<CryptoKey> {
@@ -34,9 +48,8 @@ async function hmacKey(secret: string): Promise<CryptoKey> {
 /** Create a signed session token */
 export async function createSessionToken(username: string): Promise<string> {
   const secret = process.env.NEXTAUTH_SECRET || 'fallback-dev-secret'
-  const payload = toBase64url(
-    enc.encode(JSON.stringify({ user: username, exp: Date.now() + SESSION_MS })).buffer as ArrayBuffer
-  )
+  const payloadBuf = enc.encode(JSON.stringify({ user: username, exp: Date.now() + SESSION_MS }))
+  const payload = toBase64url(payloadBuf.buffer as ArrayBuffer)
   const key = await hmacKey(secret)
   const sig = await crypto.subtle.sign('HMAC', key, enc.encode(payload).buffer as ArrayBuffer)
   return `${payload}.${toBase64url(sig)}`
