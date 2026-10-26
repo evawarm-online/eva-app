@@ -11,7 +11,7 @@ import type { SlotConfig } from '@/lib/scheduleEngine'
 interface Client { id: string; name: string }
 interface Group { id: string; name: string; clientId: string }
 interface Inbox { id: string; email: string; clientId: string; groupId?: string; connectionStatus: string; status: string }
-interface Recipient { id: string; email: string; name?: string; status: string }
+interface Recipient { id: string; email: string; name?: string; status: string; clientId?: string; groupLabel?: string }
 interface MessageSet { id: string; name: string; subject: string; message: string; replyTo?: string }
 
 interface LocalSlot extends SlotConfig {
@@ -137,7 +137,13 @@ export default function SchedulePage() {
 
   const filteredGroups = groups.filter(g => g.clientId === selectedClient)
   const filteredInboxes = inboxes.filter(i => i.clientId === selectedClient && (!selectedGroup || i.groupId === selectedGroup))
-  const activeRecipients = recipients.filter(r => r.status === 'active')
+  const selectedGroupName = groups.find(g => g.id === selectedGroup)?.name ?? ''
+  // Filter recipients: must belong to selected client AND groupLabel must match the selected Group's name
+  const activeRecipients = recipients.filter(r =>
+    r.status === 'active' &&
+    r.clientId === selectedClient &&
+    r.groupLabel === selectedGroupName
+  )
   const selectedMsgSet = messageSets.find(m => m.id === selectedMessageSet)
 
   const toggleInbox = (id: string) => setSelectedInboxes(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id])
@@ -393,14 +399,40 @@ export default function SchedulePage() {
         {step === 3 && (
           <div className="card">
             <h3 className="section-title mb-3">Step 4 — Select Recipients</h3>
+
+            {/* Context banner */}
+            <div style={{
+              marginBottom: 16, padding: '10px 14px', borderRadius: 8,
+              background: 'rgba(99,102,241,0.07)', border: '1px solid rgba(99,102,241,0.2)',
+              fontSize: 13, display: 'flex', alignItems: 'center', gap: 8,
+            }}>
+              <span>🏷</span>
+              <span>
+                Showing recipients assigned to client{' '}
+                <strong>{clients.find(c => c.id === selectedClient)?.name}</strong>
+                {' '}with group label{' '}
+                <strong>&quot;{selectedGroupName}&quot;</strong>
+              </span>
+            </div>
+
             <div className="flex gap-2 mb-3" style={{ alignItems: 'center' }}>
               <button className="btn btn-ghost btn-sm" onClick={toggleAllRecipients}>
-                {selectedRecipients.length === activeRecipients.length ? 'Deselect All' : 'Select All'}
+                {selectedRecipients.length === activeRecipients.length && activeRecipients.length > 0 ? 'Deselect All' : 'Select All'}
               </button>
               <span className="text-muted text-sm">{selectedRecipients.length} selected</span>
             </div>
+
             <div className="scroll-list">
-              {activeRecipients.map(r => (
+              {activeRecipients.length === 0 ? (
+                <div className="empty-state" style={{ padding: 24 }}>
+                  <p style={{ marginBottom: 8 }}>No recipients found for this client + group.</p>
+                  <p className="text-muted text-sm">
+                    Go to the <strong>Recipients</strong> tab, add recipients, and assign them to client{' '}
+                    <strong>{clients.find(c => c.id === selectedClient)?.name}</strong> with group label{' '}
+                    <strong>&quot;{selectedGroupName}&quot;</strong>.
+                  </p>
+                </div>
+              ) : activeRecipients.map(r => (
                 <label key={r.id} className="checkbox-item">
                   <input type="checkbox" checked={selectedRecipients.includes(r.id)} onChange={() => toggleRecipient(r.id)} />
                   <span className="font-mono" style={{ flex: 1 }}>{r.email}</span>
