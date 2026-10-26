@@ -3,6 +3,16 @@ import { prisma } from '@/lib/prisma'
 import { buildHtmlBody, buildRawGmailMessage } from '@/worker/providers/emailBuilder'
 
 /**
+ * Replace {{name}} and {{email}} template variables with recipient values.
+ * Works in both subject lines and message bodies.
+ */
+function substituteVariables(template: string, recipient: { name?: string | null; email: string }): string {
+  return template
+    .replace(/\{\{\s*name\s*\}\}/gi, recipient.name || '')
+    .replace(/\{\{\s*email\s*\}\}/gi, recipient.email)
+}
+
+/**
  * GET  /api/cron/run  — called by cron-job.org (GET request, every 1 minute)
  * POST /api/cron/run  — also accepted (both methods work)
  *
@@ -126,7 +136,8 @@ async function runCron() {
     try {
       if (email.inbox.isDemo || email.inbox.provider === 'demo') {
         // ── DEMO MODE ──────────────────────────────────────────────────────
-        const generatedBody = `[DEMO SENT at ${now.toISOString()}]\n\n${email.messageSet.message}`
+        const resolvedBody = substituteVariables(email.messageSet.message, email.recipient)
+        const generatedBody = `[DEMO SENT at ${now.toISOString()}]\n\n${resolvedBody}`
         await prisma.scheduledEmail.update({
           where: { id: email.id },
           data: { status: 'Sent', sentAt: now, generatedBody, errorMessage: null },
@@ -190,12 +201,14 @@ async function runCron() {
         }
 
         const gmail = google.gmail({ version: 'v1', auth: oauth2Client })
-        const htmlBody = buildHtmlBody(email.messageSet.message, email.id)
+        const resolvedMessage = substituteVariables(email.messageSet.message, email.recipient)
+        const resolvedSubject = substituteVariables(email.messageSet.subject, email.recipient)
+        const htmlBody = buildHtmlBody(resolvedMessage, email.id)
         const encoded = buildRawGmailMessage({
           from: email.inbox.email,
           to: email.recipient.email,
           replyTo: email.messageSet.replyTo ?? email.inbox.email,
-          subject: email.messageSet.subject,
+          subject: resolvedSubject,
           htmlBody,
         })
         await gmail.users.messages.send({ userId: 'me', requestBody: { raw: encoded } })
