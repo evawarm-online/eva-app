@@ -9,6 +9,94 @@ interface Recipient {
   client?: { name: string }
 }
 
+// ─── Edit Recipient Modal ──────────────────────────────────────────────────────
+function EditRecipientModal({ recipient, clients, onClose, onSave }: {
+  recipient: Recipient; clients: Client[]; onClose: () => void; onSave: () => void
+}) {
+  const { toast } = useToast()
+  const [form, setForm] = useState({
+    email: recipient.email,
+    name: recipient.name || '',
+    clientId: recipient.clientId || '',
+    groupLabel: recipient.groupLabel || '',
+    status: recipient.status,
+  })
+  const [saving, setSaving] = useState(false)
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setSaving(true)
+    try {
+      const res = await fetch(`/api/recipients/${recipient.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...form, clientId: form.clientId || null, name: form.name || null, groupLabel: form.groupLabel || null }),
+      })
+      if (!res.ok) { const err = await res.json(); toast(err.error || 'Update failed', 'error'); return }
+      toast('Recipient updated', 'success')
+      onSave(); onClose()
+    } catch { toast('Network error', 'error') }
+    finally { setSaving(false) }
+  }
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal" onClick={e => e.stopPropagation()}>
+        <div className="modal-header">
+          <h2 className="modal-title">Edit Recipient</h2>
+          <button className="btn btn-ghost" onClick={onClose}>✕</button>
+        </div>
+        <form onSubmit={handleSubmit}>
+          <div className="modal-body">
+            <div className="form-group">
+              <label className="form-label">Email *</label>
+              <input className="form-input" required type="email" value={form.email}
+                onChange={e => setForm({ ...form, email: e.target.value })} placeholder="test@example.com" />
+            </div>
+            <div className="form-group">
+              <label className="form-label">Name</label>
+              <input className="form-input" value={form.name}
+                onChange={e => setForm({ ...form, name: e.target.value })} placeholder="Full Name" />
+              <p className="text-muted text-sm mt-2">
+                Used as <code>{'{{name}}'}</code> variable in message templates
+              </p>
+            </div>
+            <div className="two-col">
+              <div className="form-group">
+                <label className="form-label">Client</label>
+                <select className="form-select" value={form.clientId}
+                  onChange={e => setForm({ ...form, clientId: e.target.value })}>
+                  <option value="">No client</option>
+                  {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
+              </div>
+              <div className="form-group">
+                <label className="form-label">Group Label</label>
+                <input className="form-input" value={form.groupLabel}
+                  onChange={e => setForm({ ...form, groupLabel: e.target.value })} placeholder="Group 1" />
+              </div>
+            </div>
+            <div className="form-group">
+              <label className="form-label">Status</label>
+              <select className="form-select" value={form.status}
+                onChange={e => setForm({ ...form, status: e.target.value })}>
+                <option value="active">Active</option>
+                <option value="inactive">Inactive</option>
+              </select>
+            </div>
+          </div>
+          <div className="modal-footer">
+            <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
+            <button type="submit" className="btn btn-primary" disabled={saving}>
+              {saving ? 'Saving...' : 'Save Changes'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  )
+}
+
 // ─── Bulk Add Modal ────────────────────────────────────────────────────────────
 function BulkAddModal({ clients, onClose, onSave }: { clients: Client[]; onClose: () => void; onSave: () => void }) {
   const { toast } = useToast()
@@ -213,12 +301,13 @@ function AddRecipientModal({ clients, onClose, onSave }: { clients: Client[]; on
 }
 
 // ─── Recipient Card (Box View) ─────────────────────────────────────────────────
-function RecipientCard({ r, selected, onSelect, onToggle, onDelete }: {
+function RecipientCard({ r, selected, onSelect, onToggle, onDelete, onEdit }: {
   r: Recipient
   selected: boolean
   onSelect: () => void
   onToggle: () => void
   onDelete: () => void
+  onEdit: () => void
 }) {
   const initials = r.name
     ? r.name.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase()
@@ -302,6 +391,7 @@ function RecipientCard({ r, selected, onSelect, onToggle, onDelete }: {
           {r.lastReceived ? `Last: ${new Date(r.lastReceived).toLocaleDateString()}` : 'Never received'}
         </span>
         <div style={{ display: 'flex', gap: 6 }}>
+          <button className="btn btn-ghost btn-sm" onClick={onEdit} style={{ fontSize: 11 }}>✏ Edit</button>
           <button className="btn btn-ghost btn-sm" onClick={onToggle} style={{ fontSize: 11 }}>
             {r.status === 'active' ? 'Deactivate' : 'Activate'}
           </button>
@@ -390,6 +480,7 @@ export default function RecipientsPage() {
   const [clients, setClients] = useState<Client[]>([])
   const [loading, setLoading] = useState(true)
   const [modal, setModal] = useState<'add' | 'bulk' | false>(false)
+  const [editingRecipient, setEditingRecipient] = useState<Recipient | null>(null)
   const [viewMode, setViewMode] = useState<'list' | 'card' | 'group'>('list')
   const [search, setSearch] = useState('')
   const [filterGroup, setFilterGroup] = useState('')
@@ -666,6 +757,9 @@ export default function RecipientsPage() {
                         <td className="td-muted text-sm">{r.lastReceived ? new Date(r.lastReceived).toLocaleDateString() : 'Never'}</td>
                         <td>
                           <div className="flex gap-2">
+                            <button className="btn btn-ghost btn-sm" onClick={() => setEditingRecipient(r)}>
+                              ✏ Edit
+                            </button>
                             <button className="btn btn-ghost btn-sm" onClick={() => toggleStatus(r)}>
                               {r.status === 'active' ? 'Deactivate' : 'Activate'}
                             </button>
@@ -692,6 +786,7 @@ export default function RecipientsPage() {
                     onSelect={() => toggleSelect(r.id)}
                     onToggle={() => toggleStatus(r)}
                     onDelete={() => deleteRecipient(r)}
+                    onEdit={() => setEditingRecipient(r)}
                   />
                 ))}
               </div>
@@ -745,6 +840,7 @@ export default function RecipientsPage() {
                             onSelect={() => toggleSelect(r.id)}
                             onToggle={() => toggleStatus(r)}
                             onDelete={() => deleteRecipient(r)}
+                            onEdit={() => setEditingRecipient(r)}
                           />
                         ))}
                       </div>
@@ -759,6 +855,14 @@ export default function RecipientsPage() {
 
       {modal === 'add' && <AddRecipientModal clients={clients} onClose={() => setModal(false)} onSave={fetchAll} />}
       {modal === 'bulk' && <BulkAddModal clients={clients} onClose={() => setModal(false)} onSave={fetchAll} />}
+      {editingRecipient && (
+        <EditRecipientModal
+          recipient={editingRecipient}
+          clients={clients}
+          onClose={() => setEditingRecipient(null)}
+          onSave={fetchAll}
+        />
+      )}
     </>
   )
 }
