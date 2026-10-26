@@ -82,7 +82,7 @@ export default function SchedulePage() {
   // Schedule Plan
   const [planName, setPlanName] = useState('')
   const [timezone, setTimezone] = useState('Asia/Kolkata')
-  const [sendMode, setSendMode] = useState<'roundrobin' | 'broadcast'>('roundrobin')
+  const sendMode = 'broadcast'
   const [slots, setSlots] = useState<LocalSlot[]>([makeSlot()])
   const [showMultiDateModal, setShowMultiDateModal] = useState(false)
 
@@ -498,30 +498,19 @@ export default function SchedulePage() {
                 </div>
               </div>
 
-              {/* Send Mode toggle */}
-              <div className="form-group" style={{ marginTop: 16 }}>
-                <label className="form-label">Send Mode</label>
-                <div style={{ display: 'flex', gap: 12, marginTop: 6 }}>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', padding: '8px 16px', borderRadius: 8, border: `2px solid ${sendMode === 'roundrobin' ? 'var(--accent)' : 'var(--border)'}`, background: sendMode === 'roundrobin' ? 'rgba(var(--accent-rgb,99,102,241),0.1)' : 'transparent', flex: 1 }}>
-                    <input type="radio" name="sendMode" value="roundrobin" checked={sendMode === 'roundrobin'} onChange={() => { setSendMode('roundrobin'); setPreview(null) }} />
-                    <div>
-                      <div style={{ fontWeight: 600, fontSize: 13 }}>🔄 Round Robin</div>
-                      <div className="text-muted" style={{ fontSize: 11, marginTop: 2 }}>
-                        Each recipient gets 1 email from a rotating sender.<br />
-                        <strong>{selectedInboxes.length} senders × {selectedRecipients.length} recipients = {selectedRecipients.length} emails</strong>
-                      </div>
-                    </div>
-                  </label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', padding: '8px 16px', borderRadius: 8, border: `2px solid ${sendMode === 'broadcast' ? 'var(--accent)' : 'var(--border)'}`, background: sendMode === 'broadcast' ? 'rgba(var(--accent-rgb,99,102,241),0.1)' : 'transparent', flex: 1 }}>
-                    <input type="radio" name="sendMode" value="broadcast" checked={sendMode === 'broadcast'} onChange={() => { setSendMode('broadcast'); setPreview(null) }} />
-                    <div>
-                      <div style={{ fontWeight: 600, fontSize: 13 }}>📢 Broadcast</div>
-                      <div className="text-muted" style={{ fontSize: 11, marginTop: 2 }}>
-                        Every sender sends to every recipient.<br />
-                        <strong>{selectedInboxes.length} senders × {selectedRecipients.length} recipients = {selectedInboxes.length * selectedRecipients.length} emails</strong>
-                      </div>
-                    </div>
-                  </label>
+              {/* Send Mode: Broadcast only */}
+              <div style={{
+                marginTop: 16, padding: '12px 16px', borderRadius: 10,
+                background: 'rgba(99,102,241,0.08)', border: '1.5px solid rgba(99,102,241,0.25)',
+                display: 'flex', alignItems: 'center', gap: 12,
+              }}>
+                <span style={{ fontSize: 22 }}>📢</span>
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: 13 }}>Broadcast Mode</div>
+                  <div className="text-muted" style={{ fontSize: 12, marginTop: 2 }}>
+                    Every sender sends to every recipient ·{' '}
+                    <strong>{selectedInboxes.length} × {selectedRecipients.length} = {selectedInboxes.length * selectedRecipients.length} emails</strong>
+                  </div>
                 </div>
               </div>
             </div>

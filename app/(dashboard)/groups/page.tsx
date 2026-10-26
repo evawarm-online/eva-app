@@ -1,9 +1,14 @@
 'use client'
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useMemo } from 'react'
 import { useToast } from '@/components/ToastProvider'
 
 interface Client { id: string; name: string }
-interface Group { id: string; name: string; clientId: string; client: { name: string }; _count: { inboxes: number } }
+interface Group {
+  id: string; name: string; clientId: string
+  client: { name: string }
+  _count: { inboxes: number }
+  inboxes?: { id: string; email: string; status: string; connectionStatus: string; isDemo: boolean }[]
+}
 
 function CreateGroupModal({ clients, onClose, onSave }: { clients: Client[]; onClose: () => void; onSave: () => void }) {
   const { toast } = useToast()
@@ -68,6 +73,153 @@ function CreateGroupModal({ clients, onClose, onSave }: { clients: Client[]; onC
   )
 }
 
+// ── Group Box Card ─────────────────────────────────────────────────────────────
+function GroupBoxCard({ g, expanded, onToggleExpand, onDelete }: {
+  g: Group
+  expanded: boolean
+  onToggleExpand: () => void
+  onDelete: () => void
+}) {
+  const inboxCount = g._count.inboxes
+  const inboxes = g.inboxes || []
+  const activeCount = inboxes.filter(i => i.connectionStatus === 'connected' || i.connectionStatus === 'demo_connected').length
+
+  return (
+    <div style={{
+      background: 'var(--color-surface, var(--bg-card))',
+      border: '1.5px solid var(--color-border, var(--border))',
+      borderRadius: 14,
+      overflow: 'hidden',
+      transition: 'box-shadow 0.2s, border-color 0.2s',
+      boxShadow: expanded ? '0 6px 24px rgba(99,102,241,0.15)' : '0 2px 8px rgba(0,0,0,0.08)',
+      borderColor: expanded ? 'var(--accent)' : undefined,
+    }}>
+      {/* Card Header */}
+      <div style={{
+        padding: '18px 20px',
+        display: 'flex',
+        alignItems: 'center',
+        gap: 14,
+        cursor: 'pointer',
+        background: expanded ? 'rgba(99,102,241,0.06)' : 'transparent',
+        transition: 'background 0.2s',
+      }} onClick={onToggleExpand}>
+        {/* Icon */}
+        <div style={{
+          width: 46, height: 46, borderRadius: 12,
+          background: 'linear-gradient(135deg, var(--accent), #8b5cf6)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center',
+          fontSize: 20, flexShrink: 0,
+        }}>
+          📦
+        </div>
+
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 3 }}>{g.name}</div>
+          <div style={{ fontSize: 12, color: 'var(--text-secondary, var(--color-muted))' }}>
+            👤 {g.client.name}
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4, flexShrink: 0 }}>
+          <span style={{
+            fontSize: 11, fontWeight: 700, padding: '3px 10px', borderRadius: 20,
+            background: inboxCount > 0 ? 'rgba(34,197,94,0.15)' : 'rgba(100,100,120,0.15)',
+            color: inboxCount > 0 ? 'var(--success)' : 'var(--text-secondary)',
+            border: `1px solid ${inboxCount > 0 ? 'rgba(34,197,94,0.3)' : 'rgba(100,100,120,0.2)'}`,
+          }}>
+            {inboxCount} inbox{inboxCount !== 1 ? 'es' : ''}
+          </span>
+          <span style={{ fontSize: 10, color: 'var(--text-secondary)', fontWeight: 500 }}>
+            {expanded ? '▲ Hide inboxes' : '▼ View inboxes'}
+          </span>
+        </div>
+      </div>
+
+      {/* Expanded inbox list */}
+      {expanded && (
+        <div style={{
+          borderTop: '1px solid var(--color-border, var(--border))',
+          background: 'rgba(0,0,0,0.04)',
+        }}>
+          {inboxes.length === 0 ? (
+            <div style={{ padding: '16px 20px', color: 'var(--text-secondary)', fontSize: 13, textAlign: 'center' }}>
+              No inboxes assigned to this group yet
+            </div>
+          ) : (
+            <div style={{ padding: '8px 12px', display: 'flex', flexDirection: 'column', gap: 4 }}>
+              {/* Active count bar */}
+              <div style={{
+                display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                padding: '6px 8px 10px',
+                fontSize: 12, color: 'var(--text-secondary)',
+              }}>
+                <span>{activeCount} connected · {inboxCount - activeCount} disconnected</span>
+                <div style={{
+                  width: 120, height: 4, borderRadius: 4,
+                  background: 'rgba(100,100,120,0.2)',
+                  overflow: 'hidden',
+                }}>
+                  <div style={{
+                    width: `${inboxCount > 0 ? (activeCount / inboxCount) * 100 : 0}%`,
+                    height: '100%',
+                    background: 'var(--success)',
+                    borderRadius: 4,
+                    transition: 'width 0.4s',
+                  }} />
+                </div>
+              </div>
+              {inboxes.map(inbox => (
+                <div key={inbox.id} style={{
+                  display: 'flex', alignItems: 'center', gap: 10,
+                  padding: '9px 12px', borderRadius: 8,
+                  background: 'var(--color-surface, var(--bg-card))',
+                  border: '1px solid var(--color-border, var(--border))',
+                }}>
+                  <div style={{
+                    width: 8, height: 8, borderRadius: '50%', flexShrink: 0,
+                    background: (inbox.connectionStatus === 'connected' || inbox.connectionStatus === 'demo_connected')
+                      ? 'var(--success)' : 'var(--danger)',
+                  }} />
+                  <span style={{ fontFamily: 'monospace', fontSize: 13, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {inbox.email}
+                  </span>
+                  {inbox.isDemo && (
+                    <span style={{
+                      fontSize: 10, padding: '1px 6px', borderRadius: 10,
+                      background: 'rgba(245,158,11,0.15)', color: 'var(--warning)',
+                      border: '1px solid rgba(245,158,11,0.3)', fontWeight: 600,
+                    }}>DEMO</span>
+                  )}
+                  <span style={{
+                    fontSize: 10, padding: '1px 8px', borderRadius: 10, fontWeight: 600,
+                    background: inbox.status === 'active' ? 'rgba(34,197,94,0.12)' : 'rgba(100,100,120,0.15)',
+                    color: inbox.status === 'active' ? 'var(--success)' : 'var(--text-secondary)',
+                  }}>{inbox.status}</span>
+                </div>
+              ))}
+            </div>
+          )}
+          <div style={{ padding: '10px 20px 14px', display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+            <button className="btn btn-danger btn-sm" onClick={onDelete}>Delete Group</button>
+          </div>
+        </div>
+      )}
+
+      {/* Non-expanded footer */}
+      {!expanded && (
+        <div style={{
+          padding: '10px 20px',
+          borderTop: '1px solid var(--color-border, var(--border))',
+          display: 'flex', justifyContent: 'flex-end',
+        }}>
+          <button className="btn btn-danger btn-sm" onClick={e => { e.stopPropagation(); onDelete() }}>Delete</button>
+        </div>
+      )}
+    </div>
+  )
+}
+
 export default function GroupsPage() {
   const { toast } = useToast()
   const [groups, setGroups] = useState<Group[]>([])
@@ -75,10 +227,13 @@ export default function GroupsPage() {
   const [loading, setLoading] = useState(true)
   const [showModal, setShowModal] = useState(false)
   const [filterClient, setFilterClient] = useState('')
+  const [viewMode, setViewMode] = useState<'list' | 'group' | 'box'>('box')
+  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set())
+  const [expandedClientGroups, setExpandedClientGroups] = useState<Set<string>>(new Set())
 
   const fetchAll = useCallback(async () => {
     const [gr, cl] = await Promise.all([
-      fetch('/api/groups').then(r => r.json()),
+      fetch('/api/groups?includeInboxes=true').then(r => r.json()),
       fetch('/api/clients').then(r => r.json()),
     ])
     setGroups(Array.isArray(gr) ? gr : [])
@@ -98,7 +253,31 @@ export default function GroupsPage() {
     } catch { toast('Network error', 'error') }
   }
 
+  const toggleExpand = (id: string) => {
+    setExpandedGroups(prev => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id); else next.add(id)
+      return next
+    })
+  }
+
   const filtered = filterClient ? groups.filter(g => g.clientId === filterClient) : groups
+
+  // Group by client (for "Group View")
+  const byClient = useMemo(() => {
+    const map: Record<string, { client: Client; groups: Group[] }> = {}
+    for (const g of filtered) {
+      if (!map[g.clientId]) map[g.clientId] = { client: { id: g.clientId, name: g.client.name }, groups: [] }
+      map[g.clientId].groups.push(g)
+    }
+    return Object.values(map)
+  }, [filtered])
+
+  const viewBtns = [
+    { key: 'list', label: '☰ List' },
+    { key: 'group', label: '👥 By Client' },
+    { key: 'box', label: '⊞ Box View' },
+  ] as const
 
   return (
     <>
@@ -107,11 +286,34 @@ export default function GroupsPage() {
         <p className="page-subtitle">Organize inboxes into groups per client for campaign targeting</p>
       </div>
       <div className="page-body">
-        <div className="filters-bar">
-          <select className="form-select" value={filterClient} onChange={e => setFilterClient(e.target.value)}>
+        <div className="filters-bar" style={{ display: 'flex', gap: 12, alignItems: 'center', marginBottom: 20, flexWrap: 'wrap' }}>
+          <select className="form-select" style={{ maxWidth: 200 }} value={filterClient} onChange={e => setFilterClient(e.target.value)}>
             <option value="">All clients</option>
             {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
+
+          <span style={{ fontSize: 13, color: 'var(--text-secondary)', marginLeft: 4 }}>
+            {filtered.length} group{filtered.length !== 1 ? 's' : ''}
+          </span>
+
+          <div style={{ flex: 1 }} />
+
+          {/* View toggle */}
+          <div style={{ display: 'flex', gap: 2, background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 8, padding: 3 }}>
+            {viewBtns.map(v => (
+              <button key={v.key}
+                onClick={() => setViewMode(v.key)}
+                style={{
+                  padding: '5px 14px', borderRadius: 6, border: 'none', cursor: 'pointer', fontSize: 12, fontWeight: 600,
+                  background: viewMode === v.key ? 'var(--accent)' : 'transparent',
+                  color: viewMode === v.key ? '#fff' : 'var(--text-secondary)',
+                  transition: 'all 0.15s',
+                }}>
+                {v.label}
+              </button>
+            ))}
+          </div>
+
           <button className="btn btn-primary" onClick={() => setShowModal(true)}>+ Create Group</button>
         </div>
 
@@ -124,34 +326,145 @@ export default function GroupsPage() {
               <button className="btn btn-primary" style={{ marginTop: 16 }} onClick={() => setShowModal(true)}>+ Create First Group</button>
             </div>
           ) : (
-            <div className="table-wrapper">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Group Name</th>
-                    <th>Client</th>
-                    <th>Inboxes Assigned</th>
-                    <th>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
+            <>
+              {/* ── LIST VIEW ──────────────────────────────────────────────── */}
+              {viewMode === 'list' && (
+                <div className="table-wrapper">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Group Name</th>
+                        <th>Client</th>
+                        <th>Inboxes Assigned</th>
+                        <th>Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filtered.map(g => (
+                        <tr key={g.id}>
+                          <td><span className="font-mono">{g.name}</span></td>
+                          <td className="td-muted">{g.client.name}</td>
+                          <td>
+                            <span className={`badge ${g._count.inboxes > 0 ? 'badge-success' : 'badge-muted'}`}>
+                              {g._count.inboxes} inbox{g._count.inboxes !== 1 ? 'es' : ''}
+                            </span>
+                          </td>
+                          <td>
+                            <button className="btn btn-danger btn-sm" onClick={() => deleteGroup(g)}>Delete</button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {/* ── GROUP VIEW (by client) ─────────────────────────────────── */}
+              {viewMode === 'group' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+                  {byClient.map(({ client, groups: cGroups }) => {
+                    const clientExpanded = expandedClientGroups.has(client.id)
+                    return (
+                      <div key={client.id} style={{
+                        border: '1.5px solid var(--border)',
+                        borderRadius: 14,
+                        overflow: 'hidden',
+                      }}>
+                        {/* Client header */}
+                        <div
+                          style={{
+                            display: 'flex', alignItems: 'center', gap: 14, padding: '16px 20px',
+                            background: 'linear-gradient(90deg, rgba(99,102,241,0.1), transparent)',
+                            cursor: 'pointer', borderBottom: clientExpanded ? '1px solid var(--border)' : 'none',
+                          }}
+                          onClick={() => setExpandedClientGroups(prev => {
+                            const next = new Set(prev)
+                            if (next.has(client.id)) next.delete(client.id); else next.add(client.id)
+                            return next
+                          })}
+                        >
+                          <div style={{
+                            width: 38, height: 38, borderRadius: 10,
+                            background: 'var(--accent)', color: '#fff',
+                            display: 'flex', alignItems: 'center', justifyContent: 'center',
+                            fontWeight: 800, fontSize: 16,
+                          }}>
+                            {client.name[0].toUpperCase()}
+                          </div>
+                          <div style={{ flex: 1 }}>
+                            <div style={{ fontWeight: 700, fontSize: 15 }}>{client.name}</div>
+                            <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
+                              {cGroups.length} group{cGroups.length !== 1 ? 's' : ''} · {cGroups.reduce((a, g) => a + g._count.inboxes, 0)} inboxes total
+                            </div>
+                          </div>
+                          <span style={{ fontSize: 18, color: 'var(--text-secondary)' }}>{clientExpanded ? '▲' : '▼'}</span>
+                        </div>
+
+                        {clientExpanded && (
+                          <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                            {cGroups.map(g => (
+                              <div key={g.id} style={{
+                                display: 'flex', alignItems: 'center', gap: 14, padding: '12px 16px',
+                                borderRadius: 10, border: '1px solid var(--border)',
+                                background: 'var(--bg-card)',
+                              }}>
+                                <div style={{
+                                  width: 34, height: 34, borderRadius: 8,
+                                  background: 'rgba(99,102,241,0.12)',
+                                  display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 16,
+                                }}>📦</div>
+                                <div style={{ flex: 1 }}>
+                                  <div style={{ fontWeight: 600, fontSize: 14 }}>{g.name}</div>
+                                  <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>
+                                    {g._count.inboxes} inbox{g._count.inboxes !== 1 ? 'es' : ''}
+                                  </div>
+                                </div>
+                                {/* Inline inbox list */}
+                                {g.inboxes && g.inboxes.length > 0 && (
+                                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, maxWidth: 320 }}>
+                                    {g.inboxes.slice(0, 4).map(ix => (
+                                      <span key={ix.id} style={{
+                                        fontSize: 10, padding: '2px 8px', borderRadius: 10,
+                                        background: 'rgba(99,102,241,0.1)', color: 'var(--accent)',
+                                        fontFamily: 'monospace',
+                                        maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                                      }}>{ix.email}</span>
+                                    ))}
+                                    {g.inboxes.length > 4 && (
+                                      <span style={{ fontSize: 10, color: 'var(--text-secondary)', padding: '2px 6px' }}>+{g.inboxes.length - 4} more</span>
+                                    )}
+                                  </div>
+                                )}
+                                <button className="btn btn-danger btn-sm" onClick={() => deleteGroup(g)}>Delete</button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+
+              {/* ── BOX VIEW ──────────────────────────────────────────────── */}
+              {viewMode === 'box' && (
+                <div style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))',
+                  gap: 16,
+                }}>
                   {filtered.map(g => (
-                    <tr key={g.id}>
-                      <td><span className="font-mono">{g.name}</span></td>
-                      <td className="td-muted">{g.client.name}</td>
-                      <td>
-                        <span className={`badge ${g._count.inboxes > 0 ? 'badge-success' : 'badge-muted'}`}>
-                          {g._count.inboxes} inbox{g._count.inboxes !== 1 ? 'es' : ''}
-                        </span>
-                      </td>
-                      <td>
-                        <button className="btn btn-danger btn-sm" onClick={() => deleteGroup(g)}>Delete</button>
-                      </td>
-                    </tr>
+                    <GroupBoxCard
+                      key={g.id}
+                      g={g}
+                      expanded={expandedGroups.has(g.id)}
+                      onToggleExpand={() => toggleExpand(g.id)}
+                      onDelete={() => deleteGroup(g)}
+                    />
                   ))}
-                </tbody>
-              </table>
-            </div>
+                </div>
+              )}
+            </>
           )
         )}
 

@@ -5,11 +5,15 @@ export async function GET(req: Request) {
   try {
     const { searchParams } = new URL(req.url)
     const clientId = searchParams.get('clientId')
+    const includeInboxes = searchParams.get('includeInboxes') === 'true'
     const groups = await prisma.group.findMany({
       where: clientId ? { clientId } : undefined,
       include: {
         client: { select: { name: true } },
         _count: { select: { inboxes: true } },
+        ...(includeInboxes
+          ? { inboxes: { select: { id: true, email: true, status: true, connectionStatus: true, isDemo: true } } }
+          : {}),
       },
       orderBy: { name: 'asc' },
     })
