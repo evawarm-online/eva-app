@@ -142,7 +142,7 @@ model ScheduledEmail {
   client       Client        @relation(fields: [clientId], references: [id])
   group        Group?        @relation(fields: [groupId], references: [id])
   inbox        Inbox         @relation(fields: [inboxId], references: [id])
-  recipient    Recipient     @relation(fields: [recipientId], references: [id])
+  recipient    Recipient     @relation(fields: [recipientId], references: [id], onDelete: Cascade)
   messageSet   MessageSet    @relation(fields: [messageSetId], references: [id])
   schedulePlan SchedulePlan? @relation(fields: [schedulePlanId], references: [id])
   scheduleSlot ScheduleSlot? @relation(fields: [scheduleSlotId], references: [id])
