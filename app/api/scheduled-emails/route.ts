@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 
 export async function GET(req: Request) {
@@ -61,7 +62,7 @@ export async function GET(req: Request) {
       delete whereBase.status
       const counts = await Promise.all(
         statuses.map(s =>
-          prisma.scheduledEmail.count({ where: { ...(whereBase as Parameters<typeof prisma.scheduledEmail.count>[0]['where']), status: s } })
+          prisma.scheduledEmail.count({ where: { ...(whereBase as Prisma.ScheduledEmailWhereInput), status: s } })
         )
       )
       return Object.fromEntries(statuses.map((s, i) => [s, counts[i]]))
