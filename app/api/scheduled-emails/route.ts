@@ -4,21 +4,29 @@ import { prisma } from '@/lib/prisma'
 export async function GET(req: Request) {
   try {
     const { searchParams } = new URL(req.url)
-    const clientId = searchParams.get('clientId')
-    const status = searchParams.get('status')
-    const date = searchParams.get('date')
-    const archiveMonth = searchParams.get('archiveMonth') // e.g. "2026-09"
-    const page = parseInt(searchParams.get('page') || '1')
+    const clientId      = searchParams.get('clientId')
+    const status        = searchParams.get('status')
+    const date          = searchParams.get('date')
+    const archiveMonth  = searchParams.get('archiveMonth') // e.g. "2026-09"
+    const senderSearch    = searchParams.get('sender')?.trim()    // inbox email search
+    const recipientSearch = searchParams.get('recipient')?.trim() // recipient email search
+    const planSearch      = searchParams.get('plan')?.trim()      // plan name search
+    const page  = parseInt(searchParams.get('page')  || '1')
     const limit = parseInt(searchParams.get('limit') || '50')
 
     const where: Record<string, unknown> = {}
     if (clientId) where.clientId = clientId
-    if (status) where.status = status
+    if (status)   where.status   = status
+
+    // Sender / recipient / plan filters use nested relation filters
+    if (senderSearch)    where.inbox       = { email: { contains: senderSearch,    mode: 'insensitive' } }
+    if (recipientSearch) where.recipient   = { email: { contains: recipientSearch, mode: 'insensitive' } }
+    if (planSearch)      where.schedulePlan = { name: { contains: planSearch,      mode: 'insensitive' } }
 
     if (archiveMonth) {
       const [year, month] = archiveMonth.split('-').map(Number)
       const start = new Date(Date.UTC(year, month - 1, 1, 0, 0, 0, 0))
-      const end = new Date(Date.UTC(year, month, 0, 23, 59, 59, 999))
+      const end   = new Date(Date.UTC(year, month, 0, 23, 59, 59, 999))
       where.scheduledAt = { gte: start, lte: end }
     } else if (date) {
       // Explicit UTC boundaries so Render (UTC server) doesn't shift the day
@@ -27,24 +35,40 @@ export async function GET(req: Request) {
       where.scheduledAt = { gte: start, lte: end }
     }
 
-    const [total, emails] = await Promise.all([
+    // When a specific sender/recipient/plan is selected, also return per-status counts
+    // so the UI can show the summary boxes without a second request
+    const [total, emails, statusCounts] = await Promise.all([
       prisma.scheduledEmail.count({ where }),
       prisma.scheduledEmail.findMany({
         where,
         include: {
-          inbox: { select: { email: true } },
-          recipient: { select: { email: true, name: true } },
-          messageSet: { select: { name: true, subject: true } },
-          group: { select: { name: true } },
+          inbox:        { select: { email: true } },
+          recipient:    { select: { email: true, name: true } },
+          messageSet:   { select: { name: true, subject: true } },
+          group:        { select: { name: true } },
           schedulePlan: { select: { name: true } },
         },
-        orderBy: { scheduledAt: 'desc' }, // newest scheduled date first, oldest last
+        orderBy: { scheduledAt: 'desc' },
         skip: (page - 1) * limit,
         take: limit,
       }),
+      // Per-status counts scoped to current filters (excluding the status filter itself)
+    // Uses separate count() calls because groupBy() doesn't support relation where filters
+    (async () => {
+      const statuses = ['Scheduled', 'Processing', 'Sent', 'Failed', 'Cancelled']
+      // Build a where without the status key so we count across all statuses
+      const whereBase = { ...where } as Record<string, unknown>
+      delete whereBase.status
+      const counts = await Promise.all(
+        statuses.map(s =>
+          prisma.scheduledEmail.count({ where: { ...(whereBase as Parameters<typeof prisma.scheduledEmail.count>[0]['where']), status: s } })
+        )
+      )
+      return Object.fromEntries(statuses.map((s, i) => [s, counts[i]]))
+    })(),
     ])
 
-    return NextResponse.json({ total, page, limit, emails })
+    return NextResponse.json({ total, page, limit, emails, statusCounts })
   } catch (e) {
     return NextResponse.json({ error: String(e) }, { status: 500 })
   }

@@ -1,8 +1,10 @@
 'use client'
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { useToast } from '@/components/ToastProvider'
 
 interface Client { id: string; name: string }
+interface InboxOption { id: string; email: string }
+interface PlanOption  { id: string; name: string }
 interface ScheduledEmail {
   id: string
   scheduledAt: string
@@ -21,6 +23,14 @@ interface ScheduledEmail {
 }
 
 const PAGE_SIZE = 20
+const STATUS_LIST = ['Scheduled', 'Processing', 'Sent', 'Failed', 'Cancelled'] as const
+const STATUS_COLORS: Record<string, string> = {
+  Scheduled:  'var(--info)',
+  Processing: 'var(--warning)',
+  Sent:       'var(--success)',
+  Failed:     'var(--danger)',
+  Cancelled:  'var(--text-muted)',
+}
 
 function StatusBadge({ status }: { status: string }) {
   const map: Record<string, string> = {
@@ -31,6 +41,109 @@ function StatusBadge({ status }: { status: string }) {
     Cancelled: 'badge-muted',
   }
   return <span className={`badge ${map[status] || 'badge-muted'}`}>{status}</span>
+}
+
+/** Searchable dropdown — shows a text input + filtered options list */
+function SearchableSelect({
+  placeholder,
+  options,
+  value,
+  onChange,
+}: {
+  placeholder: string
+  options: { label: string; value: string }[]
+  value: string
+  onChange: (v: string) => void
+}) {
+  const [open,   setOpen]   = useState(false)
+  const [query,  setQuery]  = useState('')
+  const ref = useRef<HTMLDivElement>(null)
+
+  // Close on outside click
+  useEffect(() => {
+    const handler = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
+    }
+    document.addEventListener('mousedown', handler)
+    return () => document.removeEventListener('mousedown', handler)
+  }, [])
+
+  const selected = options.find(o => o.value === value)
+  const filtered = options.filter(o =>
+    o.label.toLowerCase().includes(query.toLowerCase())
+  )
+
+  const choose = (v: string) => { onChange(v); setOpen(false); setQuery('') }
+  const clear  = (e: React.MouseEvent) => { e.stopPropagation(); onChange(''); setQuery('') }
+
+  return (
+    <div ref={ref} style={{ position: 'relative', minWidth: 210 }}>
+      {/* Trigger */}
+      <div
+        className="form-select"
+        style={{
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+          cursor: 'pointer', userSelect: 'none', gap: 6,
+        }}
+        onClick={() => { setOpen(v => !v); setQuery('') }}
+      >
+        <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 13 }}>
+          {selected ? selected.label : <span style={{ color: 'var(--text-muted)' }}>{placeholder}</span>}
+        </span>
+        {value
+          ? <span onClick={clear} style={{ cursor: 'pointer', color: 'var(--text-muted)', fontSize: 12, flexShrink: 0 }}>✕</span>
+          : <span style={{ color: 'var(--text-muted)', fontSize: 11, flexShrink: 0 }}>▾</span>
+        }
+      </div>
+
+      {/* Dropdown panel */}
+      {open && (
+        <div style={{
+          position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 100,
+          background: 'var(--bg-card)', border: '1px solid var(--border)',
+          borderRadius: 8, boxShadow: '0 8px 24px rgba(0,0,0,.15)',
+          maxHeight: 280, display: 'flex', flexDirection: 'column', marginTop: 4,
+        }}>
+          <div style={{ padding: '8px 8px 4px' }}>
+            <input
+              autoFocus
+              className="form-input"
+              style={{ width: '100%', fontSize: 12, padding: '5px 10px' }}
+              placeholder="Search…"
+              value={query}
+              onChange={e => setQuery(e.target.value)}
+              onClick={e => e.stopPropagation()}
+            />
+          </div>
+          <div style={{ overflowY: 'auto', flex: 1 }}>
+            <div
+              style={{ padding: '6px 12px', fontSize: 13, cursor: 'pointer', color: 'var(--text-muted)' }}
+              onMouseDown={() => choose('')}
+            >
+              — {placeholder} (all) —
+            </div>
+            {filtered.length === 0
+              ? <div style={{ padding: '6px 12px', fontSize: 12, color: 'var(--text-muted)' }}>No results</div>
+              : filtered.map(o => (
+                  <div
+                    key={o.value}
+                    onMouseDown={() => choose(o.value)}
+                    style={{
+                      padding: '6px 12px', fontSize: 12, cursor: 'pointer',
+                      background: o.value === value ? 'var(--accent)' : undefined,
+                      color:      o.value === value ? '#fff' : undefined,
+                      fontFamily: 'monospace',
+                    }}
+                  >
+                    {o.label}
+                  </div>
+                ))
+            }
+          </div>
+        </div>
+      )}
+    </div>
+  )
 }
 
 function ViewEmailModal({ email, onClose }: { email: ScheduledEmail; onClose: () => void }) {
@@ -137,50 +250,79 @@ function getPreviousMonths(count = 6): { label: string; value: string }[] {
 
 export default function QueuePage() {
   const { toast } = useToast()
-  const [emails, setEmails] = useState<ScheduledEmail[]>([])
-  const [total, setTotal] = useState(0)
-  const [clients, setClients] = useState<Client[]>([])
-  const [loading, setLoading] = useState(true)
-  const [viewEmail, setViewEmail] = useState<ScheduledEmail | null>(null)
+  const [emails,      setEmails]      = useState<ScheduledEmail[]>([])
+  const [total,       setTotal]       = useState(0)
+  const [clients,     setClients]     = useState<Client[]>([])
+  const [inboxes,     setInboxes]     = useState<InboxOption[]>([])
+  const [plans,       setPlans]       = useState<PlanOption[]>([])
+  const [loading,     setLoading]     = useState(true)
+  const [viewEmail,   setViewEmail]   = useState<ScheduledEmail | null>(null)
 
   // Filters
-  const [filterStatus, setFilterStatus] = useState('')
-  const [filterClient, setFilterClient] = useState('')
-  const [filterDate, setFilterDate] = useState('')
+  const [filterStatus,    setFilterStatus]    = useState('')
+  const [filterClient,    setFilterClient]    = useState('')
+  const [filterDate,      setFilterDate]      = useState('')
+  const [filterSender,    setFilterSender]    = useState('') // inbox email
+  const [filterRecipient, setFilterRecipient] = useState('') // recipient email (free text)
+  const [filterPlan,      setFilterPlan]      = useState('') // plan name search
+
+  // API-returned per-status counts (scoped to current filter, excluding status filter)
+  const [apiStatusCounts, setApiStatusCounts] = useState<Record<string, number>>({})
 
   // Pagination
   const [page, setPage] = useState(1)
 
   // Archive
-  const [showArchive, setShowArchive] = useState(false)
-  const [archiveMonth, setArchiveMonth] = useState('')
-  const [archiveEmails, setArchiveEmails] = useState<ScheduledEmail[]>([])
-  const [archiveTotal, setArchiveTotal] = useState(0)
-  const [archivePage, setArchivePage] = useState(1)
+  const [showArchive,    setShowArchive]    = useState(false)
+  const [archiveMonth,   setArchiveMonth]   = useState('')
+  const [archiveEmails,  setArchiveEmails]  = useState<ScheduledEmail[]>([])
+  const [archiveTotal,   setArchiveTotal]   = useState(0)
+  const [archivePage,    setArchivePage]    = useState(1)
   const [archiveLoading, setArchiveLoading] = useState(false)
   const previousMonths = getPreviousMonths(12)
 
+  // ── Fetch inboxes & plan names once for dropdowns ──────────────────────────
+  useEffect(() => {
+    Promise.all([
+      fetch('/api/inboxes').then(r => r.json()),
+      fetch('/api/scheduled-emails/plans').then(r => r.json()).catch(() => []),
+    ]).then(([inboxData, planData]) => {
+      if (Array.isArray(inboxData)) {
+        const unique: InboxOption[] = []
+        const seen = new Set<string>()
+        for (const i of inboxData) {
+          if (!seen.has(i.email)) { seen.add(i.email); unique.push({ id: i.email, email: i.email }) }
+        }
+        setInboxes(unique)
+      }
+      if (Array.isArray(planData)) setPlans(planData)
+    })
+  }, [])
+
   const fetchQueue = useCallback(async () => {
     const params = new URLSearchParams()
-    if (filterStatus) params.set('status', filterStatus)
-    if (filterClient) params.set('clientId', filterClient)
-    if (filterDate) params.set('date', filterDate)
+    if (filterStatus)    params.set('status',    filterStatus)
+    if (filterClient)    params.set('clientId',  filterClient)
+    if (filterDate)      params.set('date',       filterDate)
+    if (filterSender)    params.set('sender',     filterSender)
+    if (filterRecipient) params.set('recipient',  filterRecipient)
+    if (filterPlan)      params.set('plan',       filterPlan)
     params.set('limit', String(PAGE_SIZE))
-    params.set('page', String(page))
+    params.set('page',  String(page))
 
     const [q, cl] = await Promise.all([
       fetch(`/api/scheduled-emails?${params}`, { cache: 'no-store' }).then(r => r.json()),
       fetch('/api/clients').then(r => r.json()),
     ])
     setEmails(q.emails || [])
-    setTotal(q.total || 0)
+    setTotal(q.total  || 0)
+    setApiStatusCounts(q.statusCounts || {})
     setClients(Array.isArray(cl) ? cl : [])
     setLoading(false)
-  }, [filterStatus, filterClient, filterDate, page])
+  }, [filterStatus, filterClient, filterDate, filterSender, filterRecipient, filterPlan, page])
 
-  useEffect(() => {
-    setPage(1)
-  }, [filterStatus, filterClient, filterDate])
+  useEffect(() => { setPage(1) },
+    [filterStatus, filterClient, filterDate, filterSender, filterRecipient, filterPlan])
 
   useEffect(() => {
     fetchQueue()
@@ -197,10 +339,10 @@ export default function QueuePage() {
       params.set('archiveMonth', archiveMonth)
       params.set('limit', String(PAGE_SIZE))
       params.set('page', String(archivePage))
-      const res = await fetch(`/api/scheduled-emails?${params}`, { cache: 'no-store' })
+      const res  = await fetch(`/api/scheduled-emails?${params}`, { cache: 'no-store' })
       const data = await res.json()
       setArchiveEmails(data.emails || [])
-      setArchiveTotal(data.total || 0)
+      setArchiveTotal(data.total   || 0)
     } finally {
       setArchiveLoading(false)
     }
@@ -235,18 +377,25 @@ export default function QueuePage() {
   }
 
   const viewDetail = async (email: ScheduledEmail) => {
-    const res = await fetch(`/api/scheduled-emails/${email.id}`)
+    const res  = await fetch(`/api/scheduled-emails/${email.id}`)
     const full = await res.json()
     setViewEmail(full)
   }
 
-  const statusCounts = emails.reduce((acc, e) => {
-    acc[e.status] = (acc[e.status] || 0) + 1
-    return acc
-  }, {} as Record<string, number>)
-
+  const hasFilter = filterStatus || filterClient || filterDate || filterSender || filterRecipient || filterPlan
   const totalPages = Math.ceil(total / PAGE_SIZE)
   const archiveTotalPages = Math.ceil(archiveTotal / PAGE_SIZE)
+
+  // Status summary: use API-returned counts (scoped to filters) when a filter is active
+  const summaryLabel = filterSender
+    ? `Sender: ${filterSender}`
+    : filterRecipient
+      ? `Recipient: ${filterRecipient}`
+      : filterPlan
+        ? `Plan: ${filterPlan}`
+        : filterClient
+          ? (clients.find(c => c.id === filterClient)?.name || 'Client')
+          : null
 
   function EmailTable({ rows, onCancel, onRetry, onSimOpen, onView }: {
     rows: ScheduledEmail[]
@@ -352,54 +501,131 @@ export default function QueuePage() {
         <p className="page-subtitle">Monitor and manage scheduled email jobs</p>
       </div>
       <div className="page-body">
-        {/* Status summary */}
-        <div className="flex gap-2 mb-4" style={{ marginBottom: 16, flexWrap: 'wrap' }}>
-          {['Scheduled', 'Processing', 'Sent', 'Failed', 'Cancelled'].map(s => (
-            <div key={s} className="card-sm" style={{ minWidth: 100 }}>
-              <div className="text-muted text-xs">{s}</div>
-              <div style={{ fontSize: 22, fontWeight: 700, marginTop: 2 }}>{statusCounts[s] || 0}</div>
+
+        {/* ── Filter bar ─────────────────────────────────────────────────────── */}
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12, alignItems: 'flex-end' }}>
+
+          {/* Sender dropdown */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+            <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.05em' }}>Sender</span>
+            <SearchableSelect
+              placeholder="All senders"
+              value={filterSender}
+              onChange={setFilterSender}
+              options={inboxes.map(i => ({ label: i.email, value: i.email }))}
+            />
+          </div>
+
+          {/* Recipient free-text search */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 200 }}>
+            <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.05em' }}>Recipient</span>
+            <input
+              className="form-input"
+              placeholder="Search recipient email…"
+              value={filterRecipient}
+              onChange={e => setFilterRecipient(e.target.value)}
+              style={{ fontSize: 13 }}
+            />
+          </div>
+
+          {/* Plan dropdown */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+            <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.05em' }}>Plan</span>
+            <SearchableSelect
+              placeholder="All plans"
+              value={filterPlan}
+              onChange={setFilterPlan}
+              options={plans.map(p => ({ label: p.name, value: p.name }))}
+            />
+          </div>
+
+          {/* Status */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+            <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.05em' }}>Status</span>
+            <select className="form-select" value={filterStatus} onChange={e => setFilterStatus(e.target.value)}>
+              <option value="">All statuses</option>
+              {STATUS_LIST.map(s => <option key={s} value={s}>{s}</option>)}
+            </select>
+          </div>
+
+          {/* Client */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+            <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.05em' }}>Client</span>
+            <select className="form-select" value={filterClient} onChange={e => setFilterClient(e.target.value)}>
+              <option value="">All clients</option>
+              {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+          </div>
+
+          {/* Date */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+            <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.05em' }}>Date</span>
+            <div className="flex gap-1" style={{ alignItems: 'center' }}>
+              <input className="form-input" type="date" value={filterDate} onChange={e => setFilterDate(e.target.value)} style={{ width: 150 }} />
+              <button
+                className="btn btn-ghost btn-sm"
+                style={filterDate === new Date().toLocaleDateString('en-CA') ? { background: 'var(--accent)', color: '#fff' } : {}}
+                onClick={() => {
+                  const today = new Date().toLocaleDateString('en-CA')
+                  setFilterDate(prev => prev === today ? '' : today)
+                }}
+              >Today</button>
             </div>
-          ))}
-          <div className="card-sm" style={{ minWidth: 100 }}>
-            <div className="text-muted text-xs">Total (page)</div>
-            <div style={{ fontSize: 22, fontWeight: 700, marginTop: 2 }}>{total}</div>
+          </div>
+
+          {/* Actions */}
+          <div style={{ display: 'flex', gap: 6, alignItems: 'flex-end', marginLeft: 'auto' }}>
+            {hasFilter && (
+              <button className="btn btn-ghost btn-sm" onClick={() => {
+                setFilterStatus(''); setFilterClient(''); setFilterDate('')
+                setFilterSender(''); setFilterRecipient(''); setFilterPlan('')
+              }}>
+                ✕ Clear all
+              </button>
+            )}
+            <button className="btn btn-ghost btn-sm" onClick={() => { setLoading(true); fetchQueue() }}>🔄 Refresh</button>
+            <span className="text-muted text-sm" style={{ alignSelf: 'center' }}>Auto-refreshes every 10s</span>
           </div>
         </div>
 
-        {/* Filters */}
-        <div className="filters-bar">
-          <select className="form-select" value={filterStatus} onChange={e => setFilterStatus(e.target.value)}>
-            <option value="">All statuses</option>
-            {['Scheduled', 'Processing', 'Sent', 'Failed', 'Cancelled'].map(s => (
-              <option key={s} value={s}>{s}</option>
-            ))}
-          </select>
-          <select className="form-select" value={filterClient} onChange={e => setFilterClient(e.target.value)}>
-            <option value="">All clients</option>
-            {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </select>
-          <input className="form-input" type="date" value={filterDate} onChange={e => setFilterDate(e.target.value)} style={{ width: 160 }} />
-          <button
-            className="btn btn-ghost btn-sm"
-            style={filterDate === new Date().toLocaleDateString('en-CA') ? { background: 'var(--accent)', color: '#fff' } : {}}
-            onClick={() => {
-              const today = new Date().toLocaleDateString('en-CA')
-              setFilterDate(prev => prev === today ? '' : today)
-            }}
-          >
-            Today
-          </button>
-          {(filterStatus || filterClient || filterDate) && (
-            <button className="btn btn-ghost btn-sm" onClick={() => { setFilterStatus(''); setFilterClient(''); setFilterDate('') }}>
-              Clear filters
-            </button>
+        {/* ── Status summary boxes (scoped to active filter) ──────────────────── */}
+        <div style={{ marginBottom: 16 }}>
+          {summaryLabel && (
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 500 }}>
+              📊 Summary for <strong style={{ color: 'var(--accent)' }}>{summaryLabel}</strong>
+            </div>
           )}
-          <button className="btn btn-ghost btn-sm" style={{ marginLeft: 'auto' }} onClick={() => { setLoading(true); fetchQueue() }}>
-            🔄 Refresh
-          </button>
-          <span className="text-muted text-sm">Auto-refreshes every 10s</span>
+          <div className="flex gap-2" style={{ flexWrap: 'wrap' }}>
+            {STATUS_LIST.map(s => {
+              const count = apiStatusCounts[s] || 0
+              const isActive = filterStatus === s
+              return (
+                <div
+                  key={s}
+                  onClick={() => setFilterStatus(filterStatus === s ? '' : s)}
+                  style={{
+                    minWidth: 110, padding: '10px 16px', borderRadius: 10,
+                    background: isActive ? STATUS_COLORS[s] : 'var(--bg-card)',
+                    border: `2px solid ${isActive ? STATUS_COLORS[s] : 'var(--border)'}`,
+                    cursor: 'pointer', transition: 'all .15s',
+                    boxShadow: isActive ? '0 2px 8px rgba(0,0,0,.15)' : undefined,
+                  }}
+                >
+                  <div style={{ fontSize: 11, color: isActive ? 'rgba(255,255,255,.8)' : 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.05em' }}>{s}</div>
+                  <div style={{ fontSize: 26, fontWeight: 800, marginTop: 2, color: isActive ? '#fff' : count > 0 ? STATUS_COLORS[s] : 'var(--text-muted)' }}>
+                    {count}
+                  </div>
+                </div>
+              )
+            })}
+            <div style={{ minWidth: 110, padding: '10px 16px', borderRadius: 10, background: 'var(--bg-card)', border: '2px solid var(--border)' }}>
+              <div style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.05em' }}>Total</div>
+              <div style={{ fontSize: 26, fontWeight: 800, marginTop: 2 }}>{total}</div>
+            </div>
+          </div>
         </div>
 
+        {/* ── Email table ─────────────────────────────────────────────────────── */}
         {loading ? <div className="empty-state"><div className="spinner" /></div> : (
           <>
             <EmailTable
@@ -410,7 +636,6 @@ export default function QueuePage() {
               onView={viewDetail}
             />
 
-            {/* Pagination */}
             {totalPages > 1 && (
               <div className="flex gap-2" style={{ marginTop: 16, alignItems: 'center', justifyContent: 'center' }}>
                 <button className="btn btn-secondary btn-sm" disabled={page === 1} onClick={() => setPage(p => Math.max(1, p - 1))}>← Prev</button>
@@ -427,7 +652,7 @@ export default function QueuePage() {
           </div>
         )}
 
-        {/* ── Archive Section ── */}
+        {/* ── Archive Section ─────────────────────────────────────────────────── */}
         <div style={{ marginTop: 32 }}>
           <button
             className="btn btn-ghost"
