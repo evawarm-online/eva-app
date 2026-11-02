@@ -262,12 +262,16 @@ export default function QueuePage() {
   const [filterStatus,    setFilterStatus]    = useState('')
   const [filterClient,    setFilterClient]    = useState('')
   const [filterDate,      setFilterDate]      = useState('')
-  const [filterSender,    setFilterSender]    = useState('') // inbox email
-  const [filterRecipient, setFilterRecipient] = useState('') // recipient email (free text)
-  const [filterPlan,      setFilterPlan]      = useState('') // plan name search
+  const [filterSender,    setFilterSender]    = useState('')
+  const [filterRecipient, setFilterRecipient] = useState('')
+  const [filterPlan,      setFilterPlan]      = useState('')
 
-  // API-returned per-status counts (scoped to current filter, excluding status filter)
+  // API-returned per-status counts
   const [apiStatusCounts, setApiStatusCounts] = useState<Record<string, number>>({})
+
+  // Multi-select
+  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [bulkLoading, setBulkLoading] = useState(false)
 
   // Pagination
   const [page, setPage] = useState(1)
@@ -281,7 +285,7 @@ export default function QueuePage() {
   const [archiveLoading, setArchiveLoading] = useState(false)
   const previousMonths = getPreviousMonths(12)
 
-  // ── Fetch inboxes & plan names once for dropdowns ──────────────────────────
+  // ── Fetch inboxes & plan names for dropdowns ────────────────────────────────
   useEffect(() => {
     Promise.all([
       fetch('/api/inboxes').then(r => r.json()),
@@ -319,6 +323,7 @@ export default function QueuePage() {
     setApiStatusCounts(q.statusCounts || {})
     setClients(Array.isArray(cl) ? cl : [])
     setLoading(false)
+    setSelected(new Set()) // clear selection on refresh
   }, [filterStatus, filterClient, filterDate, filterSender, filterRecipient, filterPlan, page])
 
   useEffect(() => { setPage(1) },
@@ -330,7 +335,6 @@ export default function QueuePage() {
     return () => clearInterval(interval)
   }, [fetchQueue])
 
-  // Fetch archive
   const fetchArchive = useCallback(async () => {
     if (!archiveMonth) return
     setArchiveLoading(true)
@@ -343,75 +347,135 @@ export default function QueuePage() {
       const data = await res.json()
       setArchiveEmails(data.emails || [])
       setArchiveTotal(data.total   || 0)
-    } finally {
-      setArchiveLoading(false)
-    }
+    } finally { setArchiveLoading(false) }
   }, [archiveMonth, archivePage])
 
   useEffect(() => {
     if (showArchive && archiveMonth) fetchArchive()
   }, [fetchArchive, showArchive, archiveMonth])
 
+  // ── Single-row actions ──────────────────────────────────────────────────────
   const cancel = async (id: string) => {
     const res = await fetch(`/api/scheduled-emails/${id}/cancel`, { method: 'POST' })
     if (!res.ok) { const e = await res.json(); toast(e.error, 'error'); return }
-    toast('Email cancelled', 'success')
-    fetchQueue()
+    toast('Email cancelled', 'success'); fetchQueue()
   }
-
   const retry = async (id: string) => {
     const res = await fetch(`/api/scheduled-emails/${id}/retry`, { method: 'POST' })
     if (!res.ok) { const e = await res.json(); toast(e.error, 'error'); return }
-    toast('Email queued for retry', 'success')
-    fetchQueue()
+    toast('Email queued for retry', 'success'); fetchQueue()
   }
-
   const simulateOpen = async (id: string) => {
     try {
       await fetch(`/api/track/open/${id}`, { cache: 'no-store' })
       toast('✅ Open tracked! Refreshing...', 'success')
       setTimeout(fetchQueue, 500)
-    } catch {
-      toast('Failed to simulate open', 'error')
-    }
+    } catch { toast('Failed to simulate open', 'error') }
   }
-
   const viewDetail = async (email: ScheduledEmail) => {
     const res  = await fetch(`/api/scheduled-emails/${email.id}`)
     const full = await res.json()
     setViewEmail(full)
   }
 
-  const hasFilter = filterStatus || filterClient || filterDate || filterSender || filterRecipient || filterPlan
+  // ── Bulk actions ────────────────────────────────────────────────────────────
+  const bulkAction = async (action: string, ids?: string[]) => {
+    setBulkLoading(true)
+    try {
+      const body = ids ? { action, ids } : { action }
+      const res  = await fetch('/api/scheduled-emails/bulk-action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      const data = await res.json()
+      if (!res.ok) { toast(data.error || 'Action failed', 'error'); return }
+      toast(`Done — ${data.affected} email(s) affected`, 'success')
+      setSelected(new Set())
+      fetchQueue()
+    } catch { toast('Network error', 'error') }
+    finally   { setBulkLoading(false) }
+  }
+
+  // Export CSV of current filtered view
+  const exportCSV = () => {
+    const headers = ['ID','Scheduled At','Sender','Recipient','Plan','Group','Status','Attempts','Sent At','Open Count','Error']
+    const rows = emails.map(e => [
+      e.id,
+      new Date(e.scheduledAt).toLocaleString('en-IN'),
+      e.inbox.email,
+      e.recipient.email,
+      e.schedulePlan?.name || '',
+      e.group?.name || '',
+      e.status,
+      String(e.attempts),
+      e.sentAt ? new Date(e.sentAt).toLocaleString('en-IN') : '',
+      String(e.openCount),
+      e.errorMessage || '',
+    ])
+    const csv = [headers, ...rows].map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n')
+    const blob = new Blob([csv], { type: 'text/csv' })
+    const url  = URL.createObjectURL(blob)
+    const a    = document.createElement('a'); a.href = url
+    a.download = `queue-export-${new Date().toISOString().split('T')[0]}.csv`
+    a.click(); URL.revokeObjectURL(url)
+  }
+
+  // Selection helpers
+  const toggleRow    = (id: string) => setSelected(prev => { const s = new Set(prev); s.has(id) ? s.delete(id) : s.add(id); return s })
+  const togglePage   = () => {
+    const allSelected = emails.every(e => selected.has(e.id))
+    setSelected(prev => {
+      const s = new Set(prev)
+      emails.forEach(e => allSelected ? s.delete(e.id) : s.add(e.id))
+      return s
+    })
+  }
+  const allPageSelected = emails.length > 0 && emails.every(e => selected.has(e.id))
+  const somePageSelected = emails.some(e => selected.has(e.id))
+
+  const selectedIds       = Array.from(selected)
+  const selectedEmails    = emails.filter(e => selected.has(e.id))
+  const canBulkRetry      = selectedEmails.some(e => e.status === 'Failed')
+  const canBulkCancel     = selectedEmails.some(e => ['Scheduled','Failed'].includes(e.status))
+  const canBulkDelete     = selectedEmails.some(e => ['Sent','Cancelled','Failed'].includes(e.status))
+  const failedCount       = apiStatusCounts['Failed'] || 0
+
+  const hasFilter  = filterStatus || filterClient || filterDate || filterSender || filterRecipient || filterPlan
   const totalPages = Math.ceil(total / PAGE_SIZE)
   const archiveTotalPages = Math.ceil(archiveTotal / PAGE_SIZE)
+  const summaryLabel = filterSender ? `Sender: ${filterSender}`
+    : filterRecipient ? `Recipient: ${filterRecipient}`
+    : filterPlan      ? `Plan: ${filterPlan}`
+    : filterClient    ? (clients.find(c => c.id === filterClient)?.name || 'Client')
+    : null
 
-  // Status summary: use API-returned counts (scoped to filters) when a filter is active
-  const summaryLabel = filterSender
-    ? `Sender: ${filterSender}`
-    : filterRecipient
-      ? `Recipient: ${filterRecipient}`
-      : filterPlan
-        ? `Plan: ${filterPlan}`
-        : filterClient
-          ? (clients.find(c => c.id === filterClient)?.name || 'Client')
-          : null
-
-  function EmailTable({ rows, onCancel, onRetry, onSimOpen, onView }: {
+  // ── Inner table component ───────────────────────────────────────────────────
+  function EmailTable({ rows, selectable = false, onCancel, onRetry, onSimOpen, onView }: {
     rows: ScheduledEmail[]
+    selectable?: boolean
     onCancel?: (id: string) => void
     onRetry?: (id: string) => void
     onSimOpen?: (id: string) => void
     onView: (e: ScheduledEmail) => void
   }) {
-    if (rows.length === 0) return (
-      <div className="empty-state" style={{ padding: 32 }}>No records found.</div>
-    )
+    if (rows.length === 0) return <div className="empty-state" style={{ padding: 32 }}>No records found.</div>
     return (
       <div className="table-wrapper">
         <table>
           <thead>
             <tr>
+              {selectable && (
+                <th style={{ width: 36 }}>
+                  <input
+                    type="checkbox"
+                    checked={allPageSelected}
+                    ref={el => { if (el) el.indeterminate = somePageSelected && !allPageSelected }}
+                    onChange={togglePage}
+                    title="Select / deselect this page"
+                  />
+                </th>
+              )}
               <th>Scheduled At</th>
               <th>Sender</th>
               <th>Recipient</th>
@@ -426,68 +490,68 @@ export default function QueuePage() {
             </tr>
           </thead>
           <tbody>
-            {rows.map(e => (
-              <tr key={e.id}>
-                <td className="font-mono td-muted text-sm" style={{ whiteSpace: 'nowrap' }}>
-                  {new Date(e.scheduledAt).toLocaleString('en-IN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
-                </td>
-                <td className="font-mono" style={{ maxWidth: 160 }}>
-                  <span className="truncate" style={{ display: 'block' }}>{e.inbox.email}</span>
-                </td>
-                <td className="font-mono td-muted" style={{ maxWidth: 160 }}>
-                  <span className="truncate" style={{ display: 'block' }}>{e.recipient.email}</span>
-                </td>
-                <td style={{ maxWidth: 130 }}>
-                  <span className="truncate" style={{ display: 'block', fontSize: 12 }}>{e.messageSet.name}</span>
-                </td>
-                <td className="td-muted text-sm" style={{ maxWidth: 140 }}>
-                  {e.schedulePlan ? (
-                    <span className="truncate" style={{ display: 'block', fontSize: 11, color: 'var(--accent-hover)' }} title={e.schedulePlan.name}>
-                      {e.schedulePlan.name.length > 20 ? e.schedulePlan.name.slice(0, 20) + '…' : e.schedulePlan.name}
-                    </span>
-                  ) : <span className="text-muted">—</span>}
-                </td>
-                <td className="td-muted text-sm">{e.group?.name || '—'}</td>
-                <td><StatusBadge status={e.status} /></td>
-                <td className="td-muted text-center">{e.attempts}</td>
-                <td className="td-muted text-sm">
-                  {e.sentAt ? new Date(e.sentAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : '—'}
-                </td>
-                <td className="text-center">
-                  {e.status === 'Sent' ? (
-                    e.openCount > 0 ? (
-                      <span title={`First opened: ${new Date(e.openedAt!).toLocaleString('en-IN')}`}
-                        style={{ color: 'var(--success)', fontWeight: 700, cursor: 'help' }}>
-                        👁 {e.openCount}
+            {rows.map(e => {
+              const isSelected = selected.has(e.id)
+              return (
+                <tr key={e.id} style={{ background: isSelected ? 'var(--accent-light, rgba(99,102,241,.08))' : undefined }}>
+                  {selectable && (
+                    <td style={{ width: 36 }}>
+                      <input type="checkbox" checked={isSelected} onChange={() => toggleRow(e.id)} />
+                    </td>
+                  )}
+                  <td className="font-mono td-muted text-sm" style={{ whiteSpace: 'nowrap' }}>
+                    {new Date(e.scheduledAt).toLocaleString('en-IN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                  </td>
+                  <td className="font-mono" style={{ maxWidth: 160 }}>
+                    <span className="truncate" style={{ display: 'block' }}>{e.inbox.email}</span>
+                  </td>
+                  <td className="font-mono td-muted" style={{ maxWidth: 160 }}>
+                    <span className="truncate" style={{ display: 'block' }}>{e.recipient.email}</span>
+                  </td>
+                  <td style={{ maxWidth: 130 }}>
+                    <span className="truncate" style={{ display: 'block', fontSize: 12 }}>{e.messageSet.name}</span>
+                  </td>
+                  <td className="td-muted text-sm" style={{ maxWidth: 140 }}>
+                    {e.schedulePlan ? (
+                      <span className="truncate" style={{ display: 'block', fontSize: 11, color: 'var(--accent-hover)' }} title={e.schedulePlan.name}>
+                        {e.schedulePlan.name.length > 20 ? e.schedulePlan.name.slice(0, 20) + '…' : e.schedulePlan.name}
                       </span>
-                    ) : (
-                      <span className="td-muted text-sm" title="Tracking pixel not loaded yet">—</span>
-                    )
-                  ) : <span className="td-muted text-sm">—</span>}
-                </td>
-                <td>
-                  <div className="flex gap-2">
-                    <button className="btn btn-ghost btn-sm" onClick={() => onView(e)}>View</button>
-                    {e.status === 'Sent' && onSimOpen && (
-                      <button
-                        className="btn btn-ghost btn-sm"
-                        style={{ fontSize: 11, color: 'var(--text-muted)', border: '1px dashed var(--border)' }}
-                        title="Simulate open tracking (for local testing only)"
-                        onClick={() => onSimOpen(e.id)}
-                      >
-                        👁 Test Open
-                      </button>
-                    )}
-                    {e.status === 'Failed' && onRetry && (
-                      <button className="btn btn-success btn-sm" onClick={() => onRetry(e.id)}>Retry</button>
-                    )}
-                    {(e.status === 'Scheduled' || e.status === 'Processing') && onCancel && (
-                      <button className="btn btn-danger btn-sm" onClick={() => onCancel(e.id)}>Cancel</button>
-                    )}
-                  </div>
-                </td>
-              </tr>
-            ))}
+                    ) : <span className="text-muted">—</span>}
+                  </td>
+                  <td className="td-muted text-sm">{e.group?.name || '—'}</td>
+                  <td><StatusBadge status={e.status} /></td>
+                  <td className="td-muted text-center">{e.attempts}</td>
+                  <td className="td-muted text-sm">
+                    {e.sentAt ? new Date(e.sentAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : '—'}
+                  </td>
+                  <td className="text-center">
+                    {e.status === 'Sent'
+                      ? e.openCount > 0
+                        ? <span title={`First opened: ${new Date(e.openedAt!).toLocaleString('en-IN')}`} style={{ color: 'var(--success)', fontWeight: 700, cursor: 'help' }}>👁 {e.openCount}</span>
+                        : <span className="td-muted text-sm" title="Not opened yet">—</span>
+                      : <span className="td-muted text-sm">—</span>
+                    }
+                  </td>
+                  <td>
+                    <div className="flex gap-2">
+                      <button className="btn btn-ghost btn-sm" onClick={() => onView(e)}>View</button>
+                      {e.status === 'Sent' && onSimOpen && (
+                        <button className="btn btn-ghost btn-sm"
+                          style={{ fontSize: 11, color: 'var(--text-muted)', border: '1px dashed var(--border)' }}
+                          title="Simulate open tracking (local only)"
+                          onClick={() => onSimOpen(e.id)}>👁 Test Open</button>
+                      )}
+                      {e.status === 'Failed' && onRetry && (
+                        <button className="btn btn-success btn-sm" onClick={() => onRetry(e.id)}>Retry</button>
+                      )}
+                      {(e.status === 'Scheduled' || e.status === 'Processing') && onCancel && (
+                        <button className="btn btn-danger btn-sm" onClick={() => onCancel(e.id)}>Cancel</button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              )
+            })}
           </tbody>
         </table>
       </div>
@@ -502,44 +566,47 @@ export default function QueuePage() {
       </div>
       <div className="page-body">
 
+        {/* ── Top action bar: Retry All Failed + Export CSV ───────────────────── */}
+        <div style={{ display: 'flex', gap: 8, marginBottom: 14, flexWrap: 'wrap', alignItems: 'center' }}>
+          {failedCount > 0 && (
+            <button
+              className="btn btn-danger"
+              disabled={bulkLoading}
+              onClick={() => {
+                if (confirm(`Reset ALL ${failedCount} failed emails to Scheduled and retry?`))
+                  bulkAction('retry-all-failed')
+              }}
+              style={{ fontWeight: 600 }}
+            >
+              🔁 Retry All Failed ({failedCount})
+            </button>
+          )}
+          <button className="btn btn-ghost btn-sm" onClick={exportCSV} title="Download current page as CSV">
+            ⬇ Export CSV
+          </button>
+          <span className="text-muted text-sm" style={{ marginLeft: 'auto', alignSelf: 'center' }}>
+            Auto-refreshes every 10s
+          </span>
+          <button className="btn btn-ghost btn-sm" onClick={() => { setLoading(true); fetchQueue() }}>🔄 Refresh</button>
+        </div>
+
         {/* ── Filter bar ─────────────────────────────────────────────────────── */}
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12, alignItems: 'flex-end' }}>
-
-          {/* Sender dropdown */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
             <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.05em' }}>Sender</span>
-            <SearchableSelect
-              placeholder="All senders"
-              value={filterSender}
-              onChange={setFilterSender}
-              options={inboxes.map(i => ({ label: i.email, value: i.email }))}
-            />
+            <SearchableSelect placeholder="All senders" value={filterSender} onChange={setFilterSender}
+              options={inboxes.map(i => ({ label: i.email, value: i.email }))} />
           </div>
-
-          {/* Recipient free-text search */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 200 }}>
             <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.05em' }}>Recipient</span>
-            <input
-              className="form-input"
-              placeholder="Search recipient email…"
-              value={filterRecipient}
-              onChange={e => setFilterRecipient(e.target.value)}
-              style={{ fontSize: 13 }}
-            />
+            <input className="form-input" placeholder="Search recipient email…" value={filterRecipient}
+              onChange={e => setFilterRecipient(e.target.value)} style={{ fontSize: 13 }} />
           </div>
-
-          {/* Plan dropdown */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
             <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.05em' }}>Plan</span>
-            <SearchableSelect
-              placeholder="All plans"
-              value={filterPlan}
-              onChange={setFilterPlan}
-              options={plans.map(p => ({ label: p.name, value: p.name }))}
-            />
+            <SearchableSelect placeholder="All plans" value={filterPlan} onChange={setFilterPlan}
+              options={plans.map(p => ({ label: p.name, value: p.name }))} />
           </div>
-
-          {/* Status */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
             <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.05em' }}>Status</span>
             <select className="form-select" value={filterStatus} onChange={e => setFilterStatus(e.target.value)}>
@@ -547,8 +614,6 @@ export default function QueuePage() {
               {STATUS_LIST.map(s => <option key={s} value={s}>{s}</option>)}
             </select>
           </div>
-
-          {/* Client */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
             <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.05em' }}>Client</span>
             <select className="form-select" value={filterClient} onChange={e => setFilterClient(e.target.value)}>
@@ -556,39 +621,26 @@ export default function QueuePage() {
               {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
             </select>
           </div>
-
-          {/* Date */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
             <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.05em' }}>Date</span>
             <div className="flex gap-1" style={{ alignItems: 'center' }}>
               <input className="form-input" type="date" value={filterDate} onChange={e => setFilterDate(e.target.value)} style={{ width: 150 }} />
-              <button
-                className="btn btn-ghost btn-sm"
+              <button className="btn btn-ghost btn-sm"
                 style={filterDate === new Date().toLocaleDateString('en-CA') ? { background: 'var(--accent)', color: '#fff' } : {}}
-                onClick={() => {
-                  const today = new Date().toLocaleDateString('en-CA')
-                  setFilterDate(prev => prev === today ? '' : today)
-                }}
-              >Today</button>
+                onClick={() => { const t = new Date().toLocaleDateString('en-CA'); setFilterDate(p => p === t ? '' : t) }}>Today</button>
             </div>
           </div>
-
-          {/* Actions */}
-          <div style={{ display: 'flex', gap: 6, alignItems: 'flex-end', marginLeft: 'auto' }}>
-            {hasFilter && (
+          {hasFilter && (
+            <div style={{ alignSelf: 'flex-end' }}>
               <button className="btn btn-ghost btn-sm" onClick={() => {
                 setFilterStatus(''); setFilterClient(''); setFilterDate('')
                 setFilterSender(''); setFilterRecipient(''); setFilterPlan('')
-              }}>
-                ✕ Clear all
-              </button>
-            )}
-            <button className="btn btn-ghost btn-sm" onClick={() => { setLoading(true); fetchQueue() }}>🔄 Refresh</button>
-            <span className="text-muted text-sm" style={{ alignSelf: 'center' }}>Auto-refreshes every 10s</span>
-          </div>
+              }}>✕ Clear all</button>
+            </div>
+          )}
         </div>
 
-        {/* ── Status summary boxes (scoped to active filter) ──────────────────── */}
+        {/* ── Status summary boxes ──────────────────────────────────────────── */}
         <div style={{ marginBottom: 16 }}>
           {summaryLabel && (
             <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 500 }}>
@@ -600,21 +652,15 @@ export default function QueuePage() {
               const count = apiStatusCounts[s] || 0
               const isActive = filterStatus === s
               return (
-                <div
-                  key={s}
-                  onClick={() => setFilterStatus(filterStatus === s ? '' : s)}
-                  style={{
-                    minWidth: 110, padding: '10px 16px', borderRadius: 10,
-                    background: isActive ? STATUS_COLORS[s] : 'var(--bg-card)',
-                    border: `2px solid ${isActive ? STATUS_COLORS[s] : 'var(--border)'}`,
-                    cursor: 'pointer', transition: 'all .15s',
-                    boxShadow: isActive ? '0 2px 8px rgba(0,0,0,.15)' : undefined,
-                  }}
-                >
+                <div key={s} onClick={() => setFilterStatus(filterStatus === s ? '' : s)} style={{
+                  minWidth: 110, padding: '10px 16px', borderRadius: 10,
+                  background: isActive ? STATUS_COLORS[s] : 'var(--bg-card)',
+                  border: `2px solid ${isActive ? STATUS_COLORS[s] : 'var(--border)'}`,
+                  cursor: 'pointer', transition: 'all .15s',
+                  boxShadow: isActive ? '0 2px 8px rgba(0,0,0,.15)' : undefined,
+                }}>
                   <div style={{ fontSize: 11, color: isActive ? 'rgba(255,255,255,.8)' : 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.05em' }}>{s}</div>
-                  <div style={{ fontSize: 26, fontWeight: 800, marginTop: 2, color: isActive ? '#fff' : count > 0 ? STATUS_COLORS[s] : 'var(--text-muted)' }}>
-                    {count}
-                  </div>
+                  <div style={{ fontSize: 26, fontWeight: 800, marginTop: 2, color: isActive ? '#fff' : count > 0 ? STATUS_COLORS[s] : 'var(--text-muted)' }}>{count}</div>
                 </div>
               )
             })}
@@ -625,17 +671,59 @@ export default function QueuePage() {
           </div>
         </div>
 
+        {/* ── Bulk actions bar (appears when rows are selected) ────────────────── */}
+        {selected.size > 0 && (
+          <div style={{
+            display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
+            padding: '10px 16px', borderRadius: 10, marginBottom: 12,
+            background: 'var(--accent)', color: '#fff',
+            boxShadow: '0 4px 16px rgba(99,102,241,.3)',
+          }}>
+            <span style={{ fontWeight: 700, fontSize: 14 }}>
+              ☑ {selected.size} selected
+            </span>
+            <div style={{ width: 1, height: 20, background: 'rgba(255,255,255,.3)' }} />
+            {canBulkRetry && (
+              <button className="btn btn-sm" disabled={bulkLoading}
+                style={{ background: 'rgba(255,255,255,.2)', color: '#fff', border: '1px solid rgba(255,255,255,.4)' }}
+                onClick={() => bulkAction('retry', selectedIds)}>
+                🔁 Retry Selected
+              </button>
+            )}
+            {canBulkCancel && (
+              <button className="btn btn-sm" disabled={bulkLoading}
+                style={{ background: 'rgba(255,255,255,.2)', color: '#fff', border: '1px solid rgba(255,255,255,.4)' }}
+                onClick={() => { if (confirm(`Cancel ${selectedIds.length} email(s)?`)) bulkAction('cancel', selectedIds) }}>
+                ✕ Cancel Selected
+              </button>
+            )}
+            {canBulkDelete && (
+              <button className="btn btn-sm" disabled={bulkLoading}
+                style={{ background: 'rgba(220,38,38,.6)', color: '#fff', border: '1px solid rgba(255,255,255,.3)' }}
+                onClick={() => { if (confirm(`Permanently DELETE ${selectedIds.length} email record(s)? This cannot be undone.`)) bulkAction('delete', selectedIds) }}>
+                🗑 Delete Selected
+              </button>
+            )}
+            <button className="btn btn-sm" disabled={bulkLoading}
+              style={{ marginLeft: 'auto', background: 'rgba(255,255,255,.15)', color: '#fff', border: '1px solid rgba(255,255,255,.3)' }}
+              onClick={() => setSelected(new Set())}>
+              Clear Selection
+            </button>
+            {bulkLoading && <div className="spinner" style={{ width: 16, height: 16, borderColor: 'rgba(255,255,255,.3)', borderTopColor: '#fff' }} />}
+          </div>
+        )}
+
         {/* ── Email table ─────────────────────────────────────────────────────── */}
         {loading ? <div className="empty-state"><div className="spinner" /></div> : (
           <>
             <EmailTable
               rows={emails}
+              selectable
               onCancel={cancel}
               onRetry={retry}
               onSimOpen={simulateOpen}
               onView={viewDetail}
             />
-
             {totalPages > 1 && (
               <div className="flex gap-2" style={{ marginTop: 16, alignItems: 'center', justifyContent: 'center' }}>
                 <button className="btn btn-secondary btn-sm" disabled={page === 1} onClick={() => setPage(p => Math.max(1, p - 1))}>← Prev</button>
@@ -646,52 +734,28 @@ export default function QueuePage() {
           </>
         )}
 
-        {emails.some(e => e.status === 'Failed' && e.errorMessage) && (
-          <div className="error-box mt-4" style={{ marginTop: 16 }}>
-            <strong>Failed emails:</strong> Some emails failed. Click &quot;Retry&quot; to re-queue them for immediate processing.
-          </div>
-        )}
-
-        {/* ── Archive Section ─────────────────────────────────────────────────── */}
+        {/* ── Archive ─────────────────────────────────────────────────────────── */}
         <div style={{ marginTop: 32 }}>
-          <button
-            className="btn btn-ghost"
-            style={{
-              display: 'flex', alignItems: 'center', gap: 8, width: '100%',
-              justifyContent: 'space-between', padding: '12px 16px',
-              border: '1px solid var(--border)', borderRadius: 10,
-              background: showArchive ? 'var(--bg-hover)' : 'var(--bg-card)',
-            }}
-            onClick={() => setShowArchive(v => !v)}
-          >
+          <button className="btn btn-ghost" onClick={() => setShowArchive(v => !v)}
+            style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', justifyContent: 'space-between',
+              padding: '12px 16px', border: '1px solid var(--border)', borderRadius: 10,
+              background: showArchive ? 'var(--bg-hover)' : 'var(--bg-card)' }}>
             <span style={{ fontWeight: 600, fontSize: 14 }}>📁 Archive — Previous Months</span>
             <span className="text-muted text-sm">{showArchive ? '▲ Collapse' : '▼ Expand'}</span>
           </button>
-
           {showArchive && (
             <div className="card" style={{ marginTop: 12 }}>
               <div className="filters-bar" style={{ marginBottom: 16 }}>
                 <label className="form-label" style={{ marginBottom: 0 }}>Select Month:</label>
-                <select
-                  className="form-select"
-                  value={archiveMonth}
-                  onChange={e => { setArchiveMonth(e.target.value); setArchivePage(1) }}
-                  style={{ minWidth: 200 }}
-                >
+                <select className="form-select" value={archiveMonth}
+                  onChange={e => { setArchiveMonth(e.target.value); setArchivePage(1) }} style={{ minWidth: 200 }}>
                   <option value="">— Choose a month —</option>
-                  {previousMonths.map(m => (
-                    <option key={m.value} value={m.value}>{m.label}</option>
-                  ))}
+                  {previousMonths.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
                 </select>
-                {archiveMonth && (
-                  <span className="text-muted text-sm">{archiveTotal} record{archiveTotal !== 1 ? 's' : ''}</span>
-                )}
+                {archiveMonth && <span className="text-muted text-sm">{archiveTotal} record{archiveTotal !== 1 ? 's' : ''}</span>}
               </div>
-
               {!archiveMonth ? (
-                <div className="empty-state" style={{ padding: 24 }}>
-                  <p>Select a month above to view archived emails.</p>
-                </div>
+                <div className="empty-state" style={{ padding: 24 }}><p>Select a month above to view archived emails.</p></div>
               ) : archiveLoading ? (
                 <div className="empty-state"><div className="spinner" /></div>
               ) : (
