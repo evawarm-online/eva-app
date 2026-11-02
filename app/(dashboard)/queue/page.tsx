@@ -365,6 +365,12 @@ export default function QueuePage() {
     if (!res.ok) { const e = await res.json(); toast(e.error, 'error'); return }
     toast('Email queued for retry', 'success'); fetchQueue()
   }
+  const deleteOne = async (id: string, status: string) => {
+    if (!confirm(`Delete this ${status} email record? This cannot be undone.`)) return
+    const res = await fetch(`/api/scheduled-emails/${id}`, { method: 'DELETE' })
+    if (!res.ok) { const e = await res.json(); toast(e.error, 'error'); return }
+    toast('Email record deleted', 'success'); fetchQueue()
+  }
   const simulateOpen = async (id: string) => {
     try {
       await fetch(`/api/track/open/${id}`, { cache: 'no-store' })
@@ -438,7 +444,7 @@ export default function QueuePage() {
   const selectedEmails    = emails.filter(e => selected.has(e.id))
   const canBulkRetry      = selectedEmails.some(e => e.status === 'Failed')
   const canBulkCancel     = selectedEmails.some(e => ['Scheduled','Failed'].includes(e.status))
-  const canBulkDelete     = selectedEmails.some(e => ['Sent','Cancelled','Failed'].includes(e.status))
+  const canBulkDelete     = selectedEmails.length > 0 // allow delete of ANY status
   const failedCount       = apiStatusCounts['Failed'] || 0
 
   const hasFilter  = filterStatus || filterClient || filterDate || filterSender || filterRecipient || filterPlan
@@ -451,11 +457,12 @@ export default function QueuePage() {
     : null
 
   // ── Inner table component ───────────────────────────────────────────────────
-  function EmailTable({ rows, selectable = false, onCancel, onRetry, onSimOpen, onView }: {
+  function EmailTable({ rows, selectable = false, onCancel, onRetry, onDelete, onSimOpen, onView }: {
     rows: ScheduledEmail[]
     selectable?: boolean
     onCancel?: (id: string) => void
     onRetry?: (id: string) => void
+    onDelete?: (id: string, status: string) => void
     onSimOpen?: (id: string) => void
     onView: (e: ScheduledEmail) => void
   }) {
@@ -546,6 +553,14 @@ export default function QueuePage() {
                       )}
                       {(e.status === 'Scheduled' || e.status === 'Processing') && onCancel && (
                         <button className="btn btn-danger btn-sm" onClick={() => onCancel(e.id)}>Cancel</button>
+                      )}
+                      {onDelete && (
+                        <button
+                          className="btn btn-ghost btn-sm"
+                          style={{ color: 'var(--danger)', border: '1px solid var(--danger)', fontSize: 11 }}
+                          title="Permanently delete this record"
+                          onClick={() => onDelete(e.id, e.status)}
+                        >🗑</button>
                       )}
                     </div>
                   </td>
@@ -721,6 +736,7 @@ export default function QueuePage() {
               selectable
               onCancel={cancel}
               onRetry={retry}
+              onDelete={deleteOne}
               onSimOpen={simulateOpen}
               onView={viewDetail}
             />

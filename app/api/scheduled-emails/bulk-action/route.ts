@@ -60,9 +60,9 @@ export async function POST(req: Request) {
         },
       })
     } else if (action === 'delete') {
-      // Only allow deleting Sent/Cancelled/Failed — never Scheduled/Processing
+      // Allow deleting ANY status — admin may need to wipe a wrongly-published plan
       const result = await prisma.scheduledEmail.deleteMany({
-        where: { id: { in: ids }, status: { in: ['Sent', 'Cancelled', 'Failed'] } },
+        where: { id: { in: ids } },
       })
       affected = result.count
       await prisma.activityLog.create({
