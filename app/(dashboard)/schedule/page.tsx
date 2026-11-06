@@ -78,6 +78,7 @@ export default function SchedulePage() {
   const [selectedInboxes, setSelectedInboxes] = useState<string[]>([])
   const [selectedRecipients, setSelectedRecipients] = useState<string[]>([])
   const [selectedMessageSet, setSelectedMessageSet] = useState('')
+  const [filterRecipientGroup, setFilterRecipientGroup] = useState('') // filter inside recipients step
 
   // Schedule Plan
   const [planName, setPlanName] = useState('')
@@ -137,13 +138,17 @@ export default function SchedulePage() {
 
   const filteredGroups = groups.filter(g => g.clientId === selectedClient)
   const filteredInboxes = inboxes.filter(i => i.clientId === selectedClient && (!selectedGroup || i.groupId === selectedGroup))
-  const selectedGroupName = groups.find(g => g.id === selectedGroup)?.name ?? ''
-  // Filter recipients: must belong to selected client AND groupLabel must match the selected Group's name
+
+  // ── Recipients are GLOBAL (not client-scoped) ─────────────────────────────
+  // Collect all unique groupLabels across all recipients for the filter dropdown
+  const allRecipientGroups = Array.from(
+    new Set(recipients.filter(r => r.groupLabel).map(r => r.groupLabel as string))
+  ).sort()
   const activeRecipients = recipients.filter(r =>
     r.status === 'active' &&
-    r.clientId === selectedClient &&
-    r.groupLabel === selectedGroupName
+    (!filterRecipientGroup || r.groupLabel === filterRecipientGroup)
   )
+
   const selectedMsgSet = messageSets.find(m => m.id === selectedMessageSet)
 
   const toggleInbox = (id: string) => setSelectedInboxes(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id])
@@ -285,6 +290,7 @@ export default function SchedulePage() {
     setStep(0)
     setSelectedClient(''); setSelectedGroup(''); setSelectedInboxes([])
     setSelectedRecipients([]); setSelectedMessageSet('')
+    setFilterRecipientGroup('')
     setPlanName(''); setSlots([makeSlot()])
     setPreview(null); setConfirmed(false)
   }
@@ -400,19 +406,30 @@ export default function SchedulePage() {
           <div className="card">
             <h3 className="section-title mb-3">Step 4 — Select Recipients</h3>
 
-            {/* Context banner */}
+            {/* Global recipients note + group-label filter */}
             <div style={{
-              marginBottom: 16, padding: '10px 14px', borderRadius: 8,
-              background: 'rgba(99,102,241,0.07)', border: '1px solid rgba(99,102,241,0.2)',
-              fontSize: 13, display: 'flex', alignItems: 'center', gap: 8,
+              marginBottom: 14, padding: '10px 14px', borderRadius: 8,
+              background: 'rgba(16,185,129,0.07)', border: '1px solid rgba(16,185,129,0.25)',
+              fontSize: 13, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
             }}>
-              <span>🏷</span>
-              <span>
-                Showing recipients assigned to client{' '}
-                <strong>{clients.find(c => c.id === selectedClient)?.name}</strong>
-                {' '}with group label{' '}
-                <strong>&quot;{selectedGroupName}&quot;</strong>
+              <span>🌐</span>
+              <span style={{ flex: 1 }}>
+                Showing <strong>all recipients</strong> — independent of the selected client.
+                Use the filter below to narrow by recipient group.
               </span>
+              <select
+                className="form-select"
+                style={{ minWidth: 190, fontSize: 12 }}
+                value={filterRecipientGroup}
+                onChange={e => { setFilterRecipientGroup(e.target.value); setSelectedRecipients([]) }}
+              >
+                <option value="">All groups ({recipients.filter(r => r.status === 'active').length} active)</option>
+                {allRecipientGroups.map(g => (
+                  <option key={g} value={g}>
+                    {g} ({recipients.filter(r => r.status === 'active' && r.groupLabel === g).length})
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div className="flex gap-2 mb-3" style={{ alignItems: 'center' }}>
@@ -425,11 +442,9 @@ export default function SchedulePage() {
             <div className="scroll-list">
               {activeRecipients.length === 0 ? (
                 <div className="empty-state" style={{ padding: 24 }}>
-                  <p style={{ marginBottom: 8 }}>No recipients found for this client + group.</p>
+                  <p style={{ marginBottom: 8 }}>No active recipients found{filterRecipientGroup ? ` in group "${filterRecipientGroup}"` : ''}.</p>
                   <p className="text-muted text-sm">
-                    Go to the <strong>Recipients</strong> tab, add recipients, and assign them to client{' '}
-                    <strong>{clients.find(c => c.id === selectedClient)?.name}</strong> with group label{' '}
-                    <strong>&quot;{selectedGroupName}&quot;</strong>.
+                    Go to the <strong>Recipients</strong> tab to add recipients.
                   </p>
                 </div>
               ) : activeRecipients.map(r => (
@@ -437,6 +452,11 @@ export default function SchedulePage() {
                   <input type="checkbox" checked={selectedRecipients.includes(r.id)} onChange={() => toggleRecipient(r.id)} />
                   <span className="font-mono" style={{ flex: 1 }}>{r.email}</span>
                   {r.name && <span className="text-muted text-sm">{r.name}</span>}
+                  {r.groupLabel && (
+                    <span style={{ fontSize: 10, padding: '2px 6px', borderRadius: 4, background: 'rgba(99,102,241,0.12)', color: 'var(--accent)', fontWeight: 600 }}>
+                      {r.groupLabel}
+                    </span>
+                  )}
                 </label>
               ))}
             </div>
