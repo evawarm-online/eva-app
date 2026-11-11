@@ -10,6 +10,7 @@ interface PlanSummary {
   name: string
   createdAt: string
   clientId: string
+  archived: boolean
   clientName: string
   groupName: string
   counts: { Scheduled: number; Processing: number; Sent: number; Failed: number; Cancelled: number; total: number }
@@ -156,7 +157,7 @@ function ViewEmailModal({ email, onClose }: { email: ScheduledEmail; onClose: ()
 
 // ── Campaign card ─────────────────────────────────────────────────────────────
 function CampaignCard({
-  plan, expanded, onToggle, onCancel, onRetry, onDelete, onSimOpen, onView,
+  plan, expanded, onToggle, onCancel, onRetry, onDelete, onSimOpen, onView, onArchive,
 }: {
   plan: PlanSummary
   expanded: boolean
@@ -166,6 +167,7 @@ function CampaignCard({
   onDelete: (id: string, status: string) => void
   onSimOpen: (id: string) => void
   onView:   (e: ScheduledEmail) => void
+  onArchive: (id: string, archived: boolean) => void
 }) {
   const [emails,  setEmails]  = useState<ScheduledEmail[]>([])
   const [loading, setLoading] = useState(false)
@@ -304,6 +306,20 @@ function CampaignCard({
             🔁 Retry Failed ({plan.counts.Failed})
           </button>
         )}
+
+        {/* Archive / Restore button */}
+        <button
+          title={plan.archived ? 'Restore to Active' : 'Move to Archive'}
+          onClick={e => { e.stopPropagation(); onArchive(plan.id, !plan.archived) }}
+          style={{
+            flexShrink: 0, background: 'none',
+            border: `1px solid ${plan.archived ? 'rgba(16,185,129,0.4)' : 'rgba(0,0,0,0.12)'}`,
+            borderRadius: 8, padding: '4px 10px', fontSize: 11, cursor: 'pointer',
+            color: plan.archived ? '#10b981' : 'var(--text-muted)', fontWeight: 600,
+          }}
+        >
+          {plan.archived ? '↩ Restore' : '🗄 Archive'}
+        </button>
       </div>
 
       {/* Expanded email sub-table */}
@@ -461,6 +477,7 @@ export default function QueuePage() {
 
   const [filterClient, setFilterClient] = useState('')
   const [filterStatus, setFilterStatus] = useState('')
+  const [activeTab,    setActiveTab]    = useState<'active' | 'archived'>('active')
   const [viewEmail,    setViewEmail]    = useState<ScheduledEmail | null>(null)
 
   // Which plan is expanded
@@ -505,6 +522,16 @@ export default function QueuePage() {
     toast('Deleted', 'success')
     fetchPlans()
   }
+  const archivePlan = async (id: string, archived: boolean) => {
+    const res = await fetch(`/api/schedule-plans/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ archived }),
+    })
+    if (!res.ok) { toast('Failed to update', 'error'); return }
+    toast(archived ? '🗄 Campaign archived' : '↩ Campaign restored to active', 'success')
+    fetchPlans()
+  }
   const simulateOpen = async (id: string) => {
     try { await fetch(`/api/track/open/${id}`, { cache: 'no-store' }); toast('Open tracked!', 'success'); setTimeout(fetchPlans, 500) }
     catch { toast('Failed to simulate open', 'error') }
@@ -515,13 +542,17 @@ export default function QueuePage() {
     setViewEmail(full)
   }
 
-  // Filter plans by status
-  const visiblePlans = filterStatus
-    ? plans.filter(p => (p.counts[filterStatus as keyof typeof p.counts] ?? 0) > 0)
-    : plans
+  // Split plans by archived status, then apply filters
+  const activePlans   = plans.filter(p => !p.archived)
+  const archivedPlans = plans.filter(p =>  p.archived)
+  const tabPlans      = activeTab === 'active' ? activePlans : archivedPlans
+  const visiblePlans  = (filterStatus
+    ? tabPlans.filter(p => (p.counts[filterStatus as keyof typeof p.counts] ?? 0) > 0)
+    : tabPlans
+  ).filter(p => !filterClient || p.clientId === filterClient)
 
-  // Totals across all plans
-  const globalCounts = plans.reduce((acc, p) => ({
+  // Totals across active plans only (for summary boxes)
+  const globalCounts = activePlans.reduce((acc, p) => ({
     Scheduled:  acc.Scheduled  + p.counts.Scheduled,
     Processing: acc.Processing + p.counts.Processing,
     Sent:       acc.Sent       + p.counts.Sent,
@@ -541,36 +572,71 @@ export default function QueuePage() {
           <span className="text-muted text-sm">Auto-refresh 15s</span>
           <button className="btn btn-ghost btn-sm" onClick={() => { setLoading(true); fetchPlans() }}>🔄 Refresh</button>
           {globalCounts.Failed > 0 && (
-            <a href="/queue" className="btn btn-danger btn-sm" style={{ fontSize: 12 }}>
+            <span className="btn btn-danger btn-sm" style={{ fontSize: 12 }}>
               🔁 {globalCounts.Failed} Failed
-            </a>
+            </span>
           )}
         </div>
       </div>
 
       <div className="page-body">
-        {/* ── Global status summary ─────────────────────────────────────── */}
-        <div style={{ display: 'flex', gap: 10, marginBottom: 20, flexWrap: 'wrap' }}>
-          {(['Scheduled','Processing','Sent','Failed','Cancelled'] as const).map(s => {
-            const count = globalCounts[s]
-            const active = filterStatus === s
-            return (
-              <div key={s} onClick={() => setFilterStatus(filterStatus === s ? '' : s)} style={{
-                minWidth: 110, padding: '12px 18px', borderRadius: 12, cursor: 'pointer',
-                background: active ? STATUS_COLORS[s] : 'var(--surface)',
-                border: `2px solid ${active ? STATUS_COLORS[s] : 'var(--border)'}`,
-                transition: 'all .15s', boxShadow: active ? `0 4px 14px ${STATUS_COLORS[s]}40` : undefined,
+        {/* ── Active/Archived tabs ──────────────────────────────────────── */}
+        <div style={{ display: 'flex', gap: 0, marginBottom: 20, borderBottom: '2px solid var(--border)' }}>
+          {(['active', 'archived'] as const).map(tab => (
+            <button
+              key={tab}
+              onClick={() => { setActiveTab(tab); setExpandedId(null); setFilterStatus('') }}
+              style={{
+                padding: '10px 24px', border: 'none', background: 'none', cursor: 'pointer',
+                fontSize: 14, fontWeight: 700, borderBottom: activeTab === tab ? '2px solid var(--accent)' : '2px solid transparent',
+                marginBottom: -2, color: activeTab === tab ? 'var(--accent)' : 'var(--text-muted)',
+                display: 'flex', alignItems: 'center', gap: 8,
+              }}
+            >
+              {tab === 'active' ? '📋 Active' : '🗄 Archived'}
+              <span style={{
+                fontSize: 11, fontWeight: 700, padding: '1px 7px', borderRadius: 20,
+                background: activeTab === tab ? 'var(--accent)' : 'var(--border)',
+                color: activeTab === tab ? '#fff' : 'var(--text-muted)',
               }}>
-                <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '.05em', textTransform: 'uppercase', color: active ? 'rgba(255,255,255,.8)' : 'var(--text-muted)' }}>{s}</div>
-                <div style={{ fontSize: 28, fontWeight: 800, marginTop: 2, color: active ? '#fff' : count > 0 ? STATUS_COLORS[s] : 'var(--text-muted)' }}>{count}</div>
-              </div>
-            )
-          })}
-          <div style={{ minWidth: 110, padding: '12px 18px', borderRadius: 12, background: 'var(--surface)', border: '2px solid var(--border)' }}>
-            <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '.05em', textTransform: 'uppercase', color: 'var(--text-muted)' }}>Campaigns</div>
-            <div style={{ fontSize: 28, fontWeight: 800, marginTop: 2 }}>{plans.length}</div>
-          </div>
+                {tab === 'active' ? activePlans.length : archivedPlans.length}
+              </span>
+            </button>
+          ))}
         </div>
+
+        {/* ── Global status summary (active tab only) ───────────────────── */}
+        {activeTab === 'active' && (
+          <div style={{ display: 'flex', gap: 10, marginBottom: 20, flexWrap: 'wrap' }}>
+            {(['Scheduled','Processing','Sent','Failed','Cancelled'] as const).map(s => {
+              const count = globalCounts[s]
+              const active = filterStatus === s
+              return (
+                <div key={s} onClick={() => setFilterStatus(filterStatus === s ? '' : s)} style={{
+                  minWidth: 110, padding: '12px 18px', borderRadius: 12, cursor: 'pointer',
+                  background: active ? STATUS_COLORS[s] : 'var(--surface)',
+                  border: `2px solid ${active ? STATUS_COLORS[s] : 'var(--border)'}`,
+                  transition: 'all .15s', boxShadow: active ? `0 4px 14px ${STATUS_COLORS[s]}40` : undefined,
+                }}>
+                  <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '.05em', textTransform: 'uppercase', color: active ? 'rgba(255,255,255,.8)' : 'var(--text-muted)' }}>{s}</div>
+                  <div style={{ fontSize: 28, fontWeight: 800, marginTop: 2, color: active ? '#fff' : count > 0 ? STATUS_COLORS[s] : 'var(--text-muted)' }}>{count}</div>
+                </div>
+              )
+            })}
+            <div style={{ minWidth: 110, padding: '12px 18px', borderRadius: 12, background: 'var(--surface)', border: '2px solid var(--border)' }}>
+              <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '.05em', textTransform: 'uppercase', color: 'var(--text-muted)' }}>Active</div>
+              <div style={{ fontSize: 28, fontWeight: 800, marginTop: 2 }}>{activePlans.length}</div>
+            </div>
+          </div>
+        )}
+
+        {/* ── Archived tab banner ───────────────────────────────────────── */}
+        {activeTab === 'archived' && archivedPlans.length > 0 && (
+          <div style={{ marginBottom: 16, padding: '10px 16px', borderRadius: 8, background: 'rgba(107,114,128,0.08)', border: '1px solid rgba(107,114,128,0.2)', fontSize: 13, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span>🗄</span>
+            <span>Archived campaigns are read-only. Click <strong>↩ Restore</strong> on any campaign to move it back to Active.</span>
+          </div>
+        )}
 
         {/* ── Filters ───────────────────────────────────────────────────── */}
         <div style={{ display: 'flex', gap: 10, marginBottom: 16, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -594,10 +660,16 @@ export default function QueuePage() {
           <div className="empty-state"><div className="spinner" /></div>
         ) : visiblePlans.length === 0 ? (
           <div className="card" style={{ textAlign: 'center', padding: 48 }}>
-            <div style={{ fontSize: 48, marginBottom: 12 }}>📭</div>
-            <h3 style={{ fontWeight: 700, marginBottom: 8 }}>No campaigns yet</h3>
-            <p className="text-muted" style={{ marginBottom: 16 }}>Go to the Schedule tab to create your first campaign.</p>
-            <a href="/schedule" className="btn btn-primary">Go to Schedule →</a>
+            <div style={{ fontSize: 48, marginBottom: 12 }}>{activeTab === 'archived' ? '🗄' : '📭'}</div>
+            <h3 style={{ fontWeight: 700, marginBottom: 8 }}>
+              {activeTab === 'archived' ? 'No archived campaigns' : 'No campaigns yet'}
+            </h3>
+            <p className="text-muted" style={{ marginBottom: 16 }}>
+              {activeTab === 'archived'
+                ? 'Archive completed campaigns from the Active tab to keep things tidy.'
+                : 'Go to the Schedule tab to create your first campaign.'}
+            </p>
+            {activeTab === 'active' && <a href="/schedule" className="btn btn-primary">Go to Schedule →</a>}
           </div>
         ) : (
           <div>
@@ -612,6 +684,7 @@ export default function QueuePage() {
                 onDelete={deleteOne}
                 onSimOpen={simulateOpen}
                 onView={viewDetail}
+                onArchive={archivePlan}
               />
             ))}
           </div>

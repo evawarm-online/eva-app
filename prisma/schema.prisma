@@ -97,6 +97,7 @@ model MessageSet {
 
 model SchedulePlan {
   id        String   @id @default(cuid())
+  archived  Boolean  @default(false)
   name      String
   clientId  String
   groupId   String?

@@ -10,8 +10,14 @@ export async function GET(req: Request) {
     const { searchParams } = new URL(req.url)
     const clientId = searchParams.get('clientId') || undefined
 
+    const archivedParam = searchParams.get('archived')
+    const archivedFilter = archivedParam === 'true' ? true : archivedParam === 'false' ? false : undefined
+
     const plans = await prisma.schedulePlan.findMany({
-      where: clientId ? { clientId } : undefined,
+      where: {
+        ...(clientId ? { clientId } : {}),
+        ...(archivedFilter !== undefined ? { archived: archivedFilter } : {}),
+      },
       orderBy: { createdAt: 'desc' },
       include: {
         client: { select: { name: true } },
@@ -43,6 +49,7 @@ export async function GET(req: Request) {
       return {
         id: p.id, name: p.name, createdAt: p.createdAt,
         clientId: p.clientId,
+        archived:   p.archived,
         clientName: p.client?.name ?? '—',
         groupName:  p.group?.name  ?? '—',
         counts, opens, firstSlot, lastSlot,
