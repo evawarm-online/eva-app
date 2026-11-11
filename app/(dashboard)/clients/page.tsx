@@ -107,6 +107,19 @@ export default function ClientsPage() {
     fetchClients()
   }
 
+  const deleteClient = async (client: Client) => {
+    const groups = client._count?.groups || 0
+    const inboxes = inboxCount(client)
+    const warning = (groups > 0 || inboxes > 0)
+      ? `\n\n⚠ This will also delete ${groups} sender group${groups !== 1 ? 's' : ''} and ${inboxes} inbox${inboxes !== 1 ? 'es' : ''} belonging to this client.`
+      : ''
+    if (!confirm(`Delete client "${client.name}"?${warning}\n\nThis cannot be undone.`)) return
+    const res = await fetch(`/api/clients/${client.id}`, { method: 'DELETE' })
+    if (!res.ok) { const e = await res.json(); toast(e.error || 'Delete failed', 'error'); return }
+    toast(`Client "${client.name}" deleted`, 'success')
+    fetchClients()
+  }
+
   const inboxCount = (c: Client) => c.groups?.reduce((sum, g) => sum + (g._count?.inboxes || 0), 0) || 0
 
   return (
@@ -153,6 +166,13 @@ export default function ClientsPage() {
                         <button className="btn btn-ghost btn-sm" onClick={() => setModal(c)}>Edit</button>
                         <button className="btn btn-ghost btn-sm" onClick={() => toggleStatus(c)}>
                           {c.status === 'active' ? 'Deactivate' : 'Activate'}
+                        </button>
+                        <button
+                          className="btn btn-sm"
+                          style={{ color: '#ef4444', border: '1px solid rgba(239,68,68,0.3)', background: 'none' }}
+                          onClick={() => deleteClient(c)}
+                        >
+                          🗑 Delete
                         </button>
                       </div>
                     </td>
