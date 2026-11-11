@@ -157,7 +157,7 @@ function ViewEmailModal({ email, onClose }: { email: ScheduledEmail; onClose: ()
 
 // ── Campaign card ─────────────────────────────────────────────────────────────
 function CampaignCard({
-  plan, expanded, onToggle, onCancel, onRetry, onDelete, onSimOpen, onView, onArchive,
+  plan, expanded, onToggle, onCancel, onRetry, onDelete, onSimOpen, onView, onArchive, onDeletePlan,
 }: {
   plan: PlanSummary
   expanded: boolean
@@ -168,6 +168,7 @@ function CampaignCard({
   onSimOpen: (id: string) => void
   onView:   (e: ScheduledEmail) => void
   onArchive: (id: string, archived: boolean) => void
+  onDeletePlan: (id: string, name: string) => void
 }) {
   const [emails,  setEmails]  = useState<ScheduledEmail[]>([])
   const [loading, setLoading] = useState(false)
@@ -319,6 +320,23 @@ function CampaignCard({
           }}
         >
           {plan.archived ? '↩ Restore' : '🗄 Archive'}
+        </button>
+
+        {/* Delete entire campaign */}
+        <button
+          title="Delete entire campaign and all its emails"
+          onClick={e => {
+            e.stopPropagation()
+            onDeletePlan(plan.id, plan.name)
+          }}
+          style={{
+            flexShrink: 0, background: 'none',
+            border: '1px solid rgba(239,68,68,0.3)',
+            borderRadius: 8, padding: '4px 10px', fontSize: 11, cursor: 'pointer',
+            color: '#ef4444', fontWeight: 600,
+          }}
+        >
+          🗑 Delete
         </button>
       </div>
 
@@ -532,6 +550,14 @@ export default function QueuePage() {
     toast(archived ? '🗄 Campaign archived' : '↩ Campaign restored to active', 'success')
     fetchPlans()
   }
+  const deletePlan = async (id: string, name: string) => {
+    if (!confirm(`Delete campaign "${name}" and ALL its emails permanently?\n\nThis cannot be undone.`)) return
+    const res = await fetch(`/api/schedule-plans/${id}`, { method: 'DELETE' })
+    if (!res.ok) { toast('Failed to delete campaign', 'error'); return }
+    toast(`🗑 Campaign "${name}" deleted`, 'success')
+    if (expandedId === id) setExpandedId(null)
+    fetchPlans()
+  }
   const simulateOpen = async (id: string) => {
     try { await fetch(`/api/track/open/${id}`, { cache: 'no-store' }); toast('Open tracked!', 'success'); setTimeout(fetchPlans, 500) }
     catch { toast('Failed to simulate open', 'error') }
@@ -685,6 +711,7 @@ export default function QueuePage() {
                 onSimOpen={simulateOpen}
                 onView={viewDetail}
                 onArchive={archivePlan}
+                onDeletePlan={deletePlan}
               />
             ))}
           </div>

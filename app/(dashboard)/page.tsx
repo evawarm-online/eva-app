@@ -195,7 +195,12 @@ export default function DashboardPage() {
       return sortAsc ? va - vb : vb - va
     })
 
-  // Aggregate totals across visible campaigns
+  // Dashboard shows only the 5 most recent
+  const DASH_LIMIT = 5
+  const visibleCampaigns = filteredCampaigns.slice(0, DASH_LIMIT)
+  const hasMore = filteredCampaigns.length > DASH_LIMIT
+
+  // Aggregate totals across ALL filtered campaigns (not just visible 5)
   const totals = filteredCampaigns.reduce((acc, c) => ({
     total:    acc.total    + c.counts.total,
     sent:     acc.sent     + c.counts.sent,
@@ -268,10 +273,10 @@ export default function DashboardPage() {
             <div>
               <span style={{ fontWeight: 800, fontSize: 16 }}>📊 Campaign Report</span>
               <span style={{ marginLeft: 10, fontSize: 12, color: 'var(--text-muted)' }}>
-                {filteredCampaigns.length} campaign{filteredCampaigns.length !== 1 ? 's' : ''}
+                {visibleCampaigns.length} of {filteredCampaigns.length} recent campaign{filteredCampaigns.length !== 1 ? 's' : ''}
               </span>
             </div>
-            <a href="/queue" style={{ fontSize: 12, color: 'var(--accent)', textDecoration: 'none', fontWeight: 600 }}>View Queue →</a>
+            <a href="/queue" style={{ fontSize: 12, color: 'var(--accent)', textDecoration: 'none', fontWeight: 600 }}>View all in Queue →</a>
           </div>
 
           {/* Summary aggregate bar */}
@@ -383,7 +388,7 @@ export default function DashboardPage() {
                         {showArchived ? '🗄 No archived campaigns' : '📭 No campaigns yet — go to Schedule to create one'}
                       </td>
                     </tr>
-                  ) : filteredCampaigns.map((c, i) => {
+                  ) : visibleCampaigns.map((c, i) => {
                     const isExp = expandedCamp === c.id
                     const rowBg = i % 2 === 0 ? 'transparent' : 'rgba(0,0,0,0.015)'
                     return (
@@ -530,7 +535,17 @@ export default function DashboardPage() {
                         )}
                       </>
                     )
-                  })}
+                  }).slice(0, DASH_LIMIT)}
+                  {/* Show more row */}
+                  {filteredCampaigns.length > DASH_LIMIT && (
+                    <tr>
+                      <td colSpan={9} style={{ padding: '12px 18px', textAlign: 'center', borderTop: '1px solid var(--border)', background: 'var(--surface)' }}>
+                        <a href="/queue" style={{ fontSize: 12, color: 'var(--accent)', fontWeight: 600, textDecoration: 'none' }}>
+                          + {filteredCampaigns.length - DASH_LIMIT} more campaign{filteredCampaigns.length - DASH_LIMIT !== 1 ? 's' : ''} — View all in Queue →
+                        </a>
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>
