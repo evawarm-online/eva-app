@@ -5,12 +5,13 @@ import { prisma } from '@/lib/prisma'
 // Body: { archived: boolean }  — toggles archive state of a SchedulePlan
 export async function PATCH(
   req: Request,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const { id } = await params
     const body = await req.json()
     const plan = await prisma.schedulePlan.update({
-      where: { id: params.id },
+      where: { id },
       data:  { archived: Boolean(body.archived) },
       select: { id: true, archived: true },
     })
@@ -24,12 +25,14 @@ export async function PATCH(
 // Hard-delete a plan and all its emails (cascade)
 export async function DELETE(
   _req: Request,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    await prisma.schedulePlan.delete({ where: { id: params.id } })
+    const { id } = await params
+    await prisma.schedulePlan.delete({ where: { id } })
     return NextResponse.json({ ok: true })
   } catch (e) {
     return NextResponse.json({ error: String(e) }, { status: 500 })
   }
 }
+
