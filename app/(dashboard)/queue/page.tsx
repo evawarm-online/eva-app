@@ -2,9 +2,22 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useToast } from '@/components/ToastProvider'
 
+// ── Types ─────────────────────────────────────────────────────────────────────
 interface Client { id: string; name: string }
-interface InboxOption { id: string; email: string }
-interface PlanOption  { id: string; name: string }
+
+interface PlanSummary {
+  id: string
+  name: string
+  createdAt: string
+  clientId: string
+  clientName: string
+  groupName: string
+  counts: { Scheduled: number; Processing: number; Sent: number; Failed: number; Cancelled: number; total: number }
+  opens: number
+  firstSlot: string | null
+  lastSlot:  string | null
+}
+
 interface ScheduledEmail {
   id: string
   scheduledAt: string
@@ -15,130 +28,76 @@ interface ScheduledEmail {
   openCount: number
   errorMessage?: string
   generatedBody?: string
-  inbox: { email: string }
-  recipient: { email: string; name?: string; recipientList?: { name: string } }
+  inbox:      { email: string }
+  recipient:  { email: string; name?: string; recipientList?: { name: string } }
   messageSet: { name: string; subject: string }
-  group?: { name: string }
+  group?:        { name: string }
   schedulePlan?: { name: string }
 }
 
-const PAGE_SIZE = 20
-const STATUS_LIST = ['Scheduled', 'Processing', 'Sent', 'Failed', 'Cancelled'] as const
+// ── Status config ─────────────────────────────────────────────────────────────
 const STATUS_COLORS: Record<string, string> = {
-  Scheduled:  'var(--info)',
-  Processing: 'var(--warning)',
-  Sent:       'var(--success)',
-  Failed:     'var(--danger)',
-  Cancelled:  'var(--text-muted)',
+  Scheduled:  '#6366f1',
+  Processing: '#f59e0b',
+  Sent:       '#10b981',
+  Failed:     '#ef4444',
+  Cancelled:  '#9ca3af',
+}
+const STATUS_ICONS: Record<string, string> = {
+  Scheduled: '⏳', Processing: '🔄', Sent: '✅', Failed: '❌', Cancelled: '✕',
 }
 
 function StatusBadge({ status }: { status: string }) {
-  const map: Record<string, string> = {
-    Scheduled: 'badge-info',
-    Processing: 'badge-warning',
-    Sent: 'badge-success',
-    Failed: 'badge-danger',
-    Cancelled: 'badge-muted',
+  const cls: Record<string, string> = {
+    Scheduled: 'badge-info', Processing: 'badge-warning',
+    Sent: 'badge-success', Failed: 'badge-danger', Cancelled: 'badge-muted',
   }
-  return <span className={`badge ${map[status] || 'badge-muted'}`}>{status}</span>
+  return <span className={`badge ${cls[status] || 'badge-muted'}`}>{status}</span>
 }
 
-/** Searchable dropdown — shows a text input + filtered options list */
-function SearchableSelect({
-  placeholder,
-  options,
-  value,
-  onChange,
-}: {
-  placeholder: string
-  options: { label: string; value: string }[]
-  value: string
-  onChange: (v: string) => void
+// ── Searchable dropdown ───────────────────────────────────────────────────────
+function SearchableSelect({ placeholder, options, value, onChange }: {
+  placeholder: string; options: { label: string; value: string }[]
+  value: string; onChange: (v: string) => void
 }) {
-  const [open,   setOpen]   = useState(false)
-  const [query,  setQuery]  = useState('')
+  const [open, setOpen]   = useState(false)
+  const [q,    setQ]      = useState('')
   const ref = useRef<HTMLDivElement>(null)
 
-  // Close on outside click
   useEffect(() => {
-    const handler = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
-    }
-    document.addEventListener('mousedown', handler)
-    return () => document.removeEventListener('mousedown', handler)
+    const h = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false) }
+    document.addEventListener('mousedown', h)
+    return () => document.removeEventListener('mousedown', h)
   }, [])
 
-  const selected = options.find(o => o.value === value)
-  const filtered = options.filter(o =>
-    o.label.toLowerCase().includes(query.toLowerCase())
-  )
-
-  const choose = (v: string) => { onChange(v); setOpen(false); setQuery('') }
-  const clear  = (e: React.MouseEvent) => { e.stopPropagation(); onChange(''); setQuery('') }
+  const sel      = options.find(o => o.value === value)
+  const filtered = options.filter(o => o.label.toLowerCase().includes(q.toLowerCase()))
+  const choose   = (v: string) => { onChange(v); setOpen(false); setQ('') }
 
   return (
-    <div ref={ref} style={{ position: 'relative', minWidth: 210 }}>
-      {/* Trigger */}
-      <div
-        className="form-select"
-        style={{
-          display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-          cursor: 'pointer', userSelect: 'none', gap: 6,
-        }}
-        onClick={() => { setOpen(v => !v); setQuery('') }}
-      >
-        <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 13 }}>
-          {selected ? selected.label : <span style={{ color: 'var(--text-muted)' }}>{placeholder}</span>}
+    <div ref={ref} style={{ position: 'relative', minWidth: 200 }}>
+      <div className="form-select" style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', userSelect: 'none' }}
+        onClick={() => { setOpen(v => !v); setQ('') }}>
+        <span style={{ flex: 1, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {sel ? sel.label : <span style={{ color: 'var(--text-muted)' }}>{placeholder}</span>}
         </span>
         {value
-          ? <span onClick={clear} style={{ cursor: 'pointer', color: 'var(--text-muted)', fontSize: 12, flexShrink: 0 }}>✕</span>
-          : <span style={{ color: 'var(--text-muted)', fontSize: 11, flexShrink: 0 }}>▾</span>
-        }
+          ? <span onClick={e => { e.stopPropagation(); onChange(''); setQ('') }} style={{ cursor: 'pointer', color: 'var(--text-muted)', fontSize: 12 }}>✕</span>
+          : <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>▾</span>}
       </div>
-
-      {/* Dropdown panel */}
       {open && (
-        <div style={{
-          position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 100,
-          background: 'var(--bg-card)', border: '1px solid var(--border)',
-          borderRadius: 8, boxShadow: '0 8px 24px rgba(0,0,0,.15)',
-          maxHeight: 280, display: 'flex', flexDirection: 'column', marginTop: 4,
-        }}>
+        <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 200, background: '#fff', border: '1px solid var(--border)', borderRadius: 8, boxShadow: '0 8px 24px rgba(0,0,0,.12)', maxHeight: 260, display: 'flex', flexDirection: 'column', marginTop: 4 }}>
           <div style={{ padding: '8px 8px 4px' }}>
-            <input
-              autoFocus
-              className="form-input"
-              style={{ width: '100%', fontSize: 12, padding: '5px 10px' }}
-              placeholder="Search…"
-              value={query}
-              onChange={e => setQuery(e.target.value)}
-              onClick={e => e.stopPropagation()}
-            />
+            <input autoFocus className="form-input" style={{ width: '100%', fontSize: 12 }} placeholder="Search…" value={q} onChange={e => setQ(e.target.value)} onClick={e => e.stopPropagation()} />
           </div>
           <div style={{ overflowY: 'auto', flex: 1 }}>
-            <div
-              style={{ padding: '6px 12px', fontSize: 13, cursor: 'pointer', color: 'var(--text-muted)' }}
-              onMouseDown={() => choose('')}
-            >
-              — {placeholder} (all) —
-            </div>
-            {filtered.length === 0
-              ? <div style={{ padding: '6px 12px', fontSize: 12, color: 'var(--text-muted)' }}>No results</div>
-              : filtered.map(o => (
-                  <div
-                    key={o.value}
-                    onMouseDown={() => choose(o.value)}
-                    style={{
-                      padding: '6px 12px', fontSize: 12, cursor: 'pointer',
-                      background: o.value === value ? 'var(--accent)' : undefined,
-                      color:      o.value === value ? '#fff' : undefined,
-                      fontFamily: 'monospace',
-                    }}
-                  >
-                    {o.label}
-                  </div>
-                ))
-            }
+            <div style={{ padding: '6px 12px', fontSize: 13, cursor: 'pointer', color: 'var(--text-muted)' }} onMouseDown={() => choose('')}>— {placeholder} (all) —</div>
+            {filtered.map(o => (
+              <div key={o.value} onMouseDown={() => choose(o.value)} style={{ padding: '6px 12px', fontSize: 13, cursor: 'pointer', background: o.value === value ? 'var(--accent)' : undefined, color: o.value === value ? '#fff' : undefined }}>
+                {o.label}
+              </div>
+            ))}
+            {filtered.length === 0 && <div style={{ padding: '6px 12px', fontSize: 12, color: 'var(--text-muted)' }}>No results</div>}
           </div>
         </div>
       )}
@@ -146,85 +105,46 @@ function SearchableSelect({
   )
 }
 
+// ── View email modal ──────────────────────────────────────────────────────────
 function ViewEmailModal({ email, onClose }: { email: ScheduledEmail; onClose: () => void }) {
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal modal-lg" onClick={e => e.stopPropagation()}>
         <div className="modal-header">
-          <h2 className="modal-title">View Email</h2>
+          <h2 className="modal-title">Email Detail</h2>
           <button className="btn btn-ghost" onClick={onClose}>✕</button>
         </div>
         <div className="modal-body">
           <div className="two-col mb-3" style={{ marginBottom: 12 }}>
-            <div>
-              <div className="form-label">From</div>
-              <div className="font-mono text-sm">{email.inbox.email}</div>
-            </div>
-            <div>
-              <div className="form-label">To</div>
-              <div className="font-mono text-sm">{email.recipient.email}</div>
-            </div>
+            <div><div className="form-label">From</div><div className="font-mono text-sm">{email.inbox.email}</div></div>
+            <div><div className="form-label">To</div><div className="font-mono text-sm">{email.recipient.email}</div></div>
           </div>
           <div className="two-col mb-3" style={{ marginBottom: 12 }}>
-            <div>
-              <div className="form-label">Subject</div>
-              <div style={{ fontWeight: 600 }}>{email.messageSet.subject}</div>
-            </div>
-            <div>
-              <div className="form-label">Status</div>
-              <StatusBadge status={email.status} />
-            </div>
+            <div><div className="form-label">Subject</div><div style={{ fontWeight: 600 }}>{email.messageSet.subject}</div></div>
+            <div><div className="form-label">Status</div><StatusBadge status={email.status} /></div>
           </div>
           <div className="two-col mb-3" style={{ marginBottom: 12 }}>
-            <div>
-              <div className="form-label">Scheduled At</div>
-              <div className="text-sm td-muted">{new Date(email.scheduledAt).toLocaleString('en-IN')}</div>
-            </div>
-            <div>
-              <div className="form-label">Sent At</div>
-              <div className="text-sm td-muted">{email.sentAt ? new Date(email.sentAt).toLocaleString('en-IN') : '—'}</div>
-            </div>
+            <div><div className="form-label">Scheduled At</div><div className="text-sm td-muted">{new Date(email.scheduledAt).toLocaleString('en-IN')}</div></div>
+            <div><div className="form-label">Sent At</div><div className="text-sm td-muted">{email.sentAt ? new Date(email.sentAt).toLocaleString('en-IN') : '—'}</div></div>
           </div>
-
-          {/* Open Tracking */}
           {email.status === 'Sent' && (
             <div className="two-col mb-3" style={{ marginBottom: 12 }}>
               <div>
                 <div className="form-label">📬 First Opened</div>
-                {email.openedAt ? (
-                  <div className="text-sm" style={{ color: 'var(--success)', fontWeight: 600 }}>
-                    ✓ {new Date(email.openedAt).toLocaleString('en-IN')}
-                  </div>
-                ) : (
-                  <div className="text-sm td-muted">Not opened yet</div>
-                )}
+                {email.openedAt
+                  ? <div style={{ color: 'var(--success)', fontWeight: 600, fontSize: 13 }}>✓ {new Date(email.openedAt).toLocaleString('en-IN')}</div>
+                  : <div className="text-sm td-muted">Not opened yet</div>}
               </div>
               <div>
                 <div className="form-label">👁 Open Count</div>
-                <div style={{ fontSize: 22, fontWeight: 700, color: email.openCount > 0 ? 'var(--success)' : 'var(--text-muted)' }}>
-                  {email.openCount}
-                </div>
+                <div style={{ fontSize: 22, fontWeight: 700, color: email.openCount > 0 ? 'var(--success)' : 'var(--text-muted)' }}>{email.openCount}</div>
               </div>
             </div>
           )}
-
-          {email.errorMessage && (
-            <div className="error-box mb-3" style={{ marginBottom: 12 }}>
-              <strong>Error:</strong> {email.errorMessage}
-            </div>
-          )}
-          {email.generatedBody ? (
-            <div>
-              <div className="form-label" style={{ marginBottom: 6 }}>Generated Email Body (Demo Mode)</div>
-              <div className="email-body">{email.generatedBody}</div>
-            </div>
-          ) : (
-            <div className="info-box">
-              {email.status === 'Sent'
-                ? 'Email was sent via Gmail. Tracking pixel embedded — open count updates when recipient opens it.'
-                : 'Email body will be available after sending in Demo Mode'}
-            </div>
-          )}
+          {email.errorMessage && <div className="error-box mb-3" style={{ marginBottom: 12 }}><strong>Error:</strong> {email.errorMessage}</div>}
+          {email.generatedBody
+            ? <div><div className="form-label" style={{ marginBottom: 6 }}>Generated Email Body</div><div className="email-body">{email.generatedBody}</div></div>
+            : <div className="info-box">{email.status === 'Sent' ? 'Email sent via Gmail. Open count updates when recipient opens it.' : 'Email body available after sending.'}</div>}
         </div>
         <div className="modal-footer">
           <button className="btn btn-secondary" onClick={onClose}>Close</button>
@@ -234,149 +154,360 @@ function ViewEmailModal({ email, onClose }: { email: ScheduledEmail; onClose: ()
   )
 }
 
-// Generate list of previous months for archive selector
-function getPreviousMonths(count = 6): { label: string; value: string }[] {
-  const months = []
-  const now = new Date()
-  for (let i = 1; i <= count; i++) {
-    const d = new Date(now.getFullYear(), now.getMonth() - i, 1)
-    const year = d.getFullYear()
-    const month = String(d.getMonth() + 1).padStart(2, '0')
-    const label = d.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })
-    months.push({ label, value: `${year}-${month}` })
+// ── Campaign card ─────────────────────────────────────────────────────────────
+function CampaignCard({
+  plan, expanded, onToggle, onCancel, onRetry, onDelete, onSimOpen, onView,
+}: {
+  plan: PlanSummary
+  expanded: boolean
+  onToggle: () => void
+  onCancel: (id: string) => void
+  onRetry:  (id: string) => void
+  onDelete: (id: string, status: string) => void
+  onSimOpen: (id: string) => void
+  onView:   (e: ScheduledEmail) => void
+}) {
+  const [emails,  setEmails]  = useState<ScheduledEmail[]>([])
+  const [loading, setLoading] = useState(false)
+  const [loaded,  setLoaded]  = useState(false)
+  const [statusFilter, setStatusFilter] = useState('')
+  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const { toast } = useToast()
+
+  useEffect(() => {
+    if (expanded && !loaded) {
+      setLoading(true)
+      fetch(`/api/scheduled-emails?plan=${encodeURIComponent(plan.name)}&limit=500`)
+        .then(r => r.json())
+        .then(d => { setEmails(d.emails || []); setLoaded(true) })
+        .finally(() => setLoading(false))
+    }
+  }, [expanded, loaded, plan.name])
+
+  const refresh = () => {
+    setLoading(true)
+    fetch(`/api/scheduled-emails?plan=${encodeURIComponent(plan.name)}&limit=500`)
+      .then(r => r.json())
+      .then(d => setEmails(d.emails || []))
+      .finally(() => setLoading(false))
   }
-  return months
+
+  const visibleEmails = statusFilter ? emails.filter(e => e.status === statusFilter) : emails
+
+  // Bulk
+  const toggleRow = (id: string) => setSelected(prev => { const s = new Set(prev); s.has(id) ? s.delete(id) : s.add(id); return s })
+  const toggleAll = () => {
+    const allSel = visibleEmails.every(e => selected.has(e.id))
+    setSelected(prev => {
+      const s = new Set(prev)
+      visibleEmails.forEach(e => allSel ? s.delete(e.id) : s.add(e.id))
+      return s
+    })
+  }
+  const allPageSel  = visibleEmails.length > 0 && visibleEmails.every(e => selected.has(e.id))
+  const someSel     = visibleEmails.some(e => selected.has(e.id))
+  const selectedIds = Array.from(selected)
+  const selEmails   = emails.filter(e => selected.has(e.id))
+
+  const bulkAction = async (action: string, ids: string[]) => {
+    const res  = await fetch('/api/scheduled-emails/bulk-action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, ids }) })
+    const data = await res.json()
+    if (!res.ok) { toast(data.error || 'Failed', 'error'); return }
+    toast(`Done — ${data.affected} email(s) affected`, 'success')
+    setSelected(new Set())
+    refresh()
+  }
+
+  // Completion %
+  const pct = plan.counts.total > 0 ? Math.round(((plan.counts.Sent + plan.counts.Failed + plan.counts.Cancelled) / plan.counts.total) * 100) : 0
+  const sentPct = plan.counts.total > 0 ? Math.round((plan.counts.Sent / plan.counts.total) * 100) : 0
+
+  const fmtDate = (d: string | null) => d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—'
+  const fmtTime = (d: string) => new Date(d).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
+  const fmtDT   = (d: string) => new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) + ' ' + fmtTime(d)
+
+  return (
+    <div style={{ border: '1px solid var(--border)', borderRadius: 12, overflow: 'hidden', marginBottom: 12, background: 'var(--surface)' }}>
+      {/* Campaign header row */}
+      <div
+        style={{ padding: '14px 18px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}
+        onClick={onToggle}
+      >
+        {/* Chevron */}
+        <span style={{ fontSize: 13, color: 'var(--text-muted)', transition: 'transform .2s', display: 'inline-block', transform: expanded ? 'rotate(90deg)' : 'none', flexShrink: 0 }}>▶</span>
+
+        {/* Plan name + meta */}
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontWeight: 700, fontSize: 14, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            📋 {plan.name}
+          </div>
+          <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 3 }}>
+            {plan.clientName} · {plan.groupName} · {fmtDate(plan.firstSlot)}{plan.lastSlot && plan.lastSlot !== plan.firstSlot ? ` → ${fmtDate(plan.lastSlot)}` : ''}
+          </div>
+        </div>
+
+        {/* Progress bar */}
+        <div style={{ width: 80, flexShrink: 0 }}>
+          <div style={{ height: 6, borderRadius: 3, background: '#e5e7eb', overflow: 'hidden' }}>
+            <div style={{ height: '100%', width: `${sentPct}%`, background: '#10b981', transition: 'width .4s', borderRadius: 3 }} />
+          </div>
+          <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 2, textAlign: 'center' }}>{sentPct}% sent</div>
+        </div>
+
+        {/* Status pills */}
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', flexShrink: 0 }}>
+          {(['Scheduled','Processing','Sent','Failed','Cancelled'] as const).map(s => {
+            const count = plan.counts[s]
+            if (count === 0 && s !== 'Sent') return null
+            return (
+              <span key={s} style={{
+                fontSize: 11, fontWeight: 700, padding: '3px 9px', borderRadius: 20,
+                background: `${STATUS_COLORS[s]}18`,
+                color: STATUS_COLORS[s],
+                border: `1px solid ${STATUS_COLORS[s]}40`,
+              }}>
+                {STATUS_ICONS[s]} {count}
+              </span>
+            )
+          })}
+          {plan.opens > 0 && (
+            <span style={{ fontSize: 11, fontWeight: 700, padding: '3px 9px', borderRadius: 20, background: 'rgba(99,102,241,0.1)', color: 'var(--accent)', border: '1px solid rgba(99,102,241,0.3)' }}>
+              👁 {plan.opens}
+            </span>
+          )}
+        </div>
+
+        {/* Total */}
+        <div style={{ textAlign: 'center', flexShrink: 0 }}>
+          <div style={{ fontWeight: 800, fontSize: 18 }}>{plan.counts.total}</div>
+          <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>emails</div>
+        </div>
+
+        {/* Quick retry failed */}
+        {plan.counts.Failed > 0 && (
+          <button
+            className="btn btn-danger btn-sm"
+            style={{ fontSize: 11, flexShrink: 0 }}
+            onClick={e => {
+              e.stopPropagation()
+              if (confirm(`Retry ${plan.counts.Failed} failed email(s) in this campaign?`)) {
+                // load emails if needed then retry
+                fetch(`/api/scheduled-emails?plan=${encodeURIComponent(plan.name)}&status=Failed&limit=500`)
+                  .then(r => r.json())
+                  .then(d => {
+                    const ids = (d.emails || []).map((e: { id: string }) => e.id)
+                    if (ids.length) bulkAction('retry', ids)
+                  })
+              }
+            }}
+          >
+            🔁 Retry Failed ({plan.counts.Failed})
+          </button>
+        )}
+      </div>
+
+      {/* Expanded email sub-table */}
+      {expanded && (
+        <div style={{ borderTop: '1px solid var(--border)', background: 'var(--bg, #fff)' }}>
+          {/* Sub-toolbar */}
+          <div style={{ padding: '10px 18px', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', borderBottom: '1px solid var(--border)', background: 'rgba(0,0,0,0.02)' }}>
+            {/* Status filter tabs */}
+            <div style={{ display: 'flex', gap: 4 }}>
+              {['', 'Scheduled', 'Processing', 'Sent', 'Failed', 'Cancelled'].map(s => (
+                <button key={s} onClick={() => setStatusFilter(s)} style={{
+                  padding: '3px 10px', borderRadius: 20, fontSize: 11, fontWeight: 600, cursor: 'pointer',
+                  border: `1px solid ${!s ? 'var(--border)' : STATUS_COLORS[s] + '60'}`,
+                  background: statusFilter === s ? (s ? STATUS_COLORS[s] : 'var(--accent)') : 'transparent',
+                  color: statusFilter === s ? '#fff' : (s ? STATUS_COLORS[s] : 'var(--text-muted)'),
+                }}>
+                  {s || 'All'} {s ? `(${plan.counts[s as keyof typeof plan.counts]})` : `(${plan.counts.total})`}
+                </button>
+              ))}
+            </div>
+
+            <button className="btn btn-ghost btn-sm" style={{ fontSize: 11 }} onClick={refresh}>🔄 Refresh</button>
+
+            {/* Bulk actions bar */}
+            {selected.size > 0 && (
+              <>
+                <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--accent)' }}>☑ {selected.size} selected</span>
+                {selEmails.some(e => e.status === 'Failed') && (
+                  <button className="btn btn-sm" style={{ fontSize: 11, background: '#10b981', color: '#fff' }} onClick={() => bulkAction('retry', selectedIds)}>🔁 Retry</button>
+                )}
+                {selEmails.some(e => ['Scheduled','Failed'].includes(e.status)) && (
+                  <button className="btn btn-sm" style={{ fontSize: 11, background: '#f59e0b', color: '#fff' }} onClick={() => { if (confirm(`Cancel ${selectedIds.length} email(s)?`)) bulkAction('cancel', selectedIds) }}>✕ Cancel</button>
+                )}
+                <button className="btn btn-sm" style={{ fontSize: 11, background: '#ef4444', color: '#fff' }} onClick={() => { if (confirm(`Delete ${selectedIds.length} record(s)?`)) bulkAction('delete', selectedIds) }}>🗑 Delete</button>
+                <button className="btn btn-ghost btn-sm" style={{ fontSize: 11 }} onClick={() => setSelected(new Set())}>Clear</button>
+              </>
+            )}
+
+            <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--text-muted)' }}>
+              {loading ? 'Loading…' : `${visibleEmails.length} email${visibleEmails.length !== 1 ? 's' : ''}`}
+            </span>
+          </div>
+
+          {loading ? (
+            <div style={{ display: 'flex', justifyContent: 'center', padding: 32 }}><div className="spinner" /></div>
+          ) : visibleEmails.length === 0 ? (
+            <div className="empty-state" style={{ padding: 24 }}>No emails in this campaign{statusFilter ? ` with status "${statusFilter}"` : ''}.</div>
+          ) : (
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                <thead>
+                  <tr style={{ background: 'var(--surface)', borderBottom: '1px solid var(--border)' }}>
+                    <th style={{ padding: '8px 12px', textAlign: 'left', width: 36 }}>
+                      <input type="checkbox" checked={allPageSel}
+                        ref={el => { if (el) el.indeterminate = someSel && !allPageSel }}
+                        onChange={toggleAll} />
+                    </th>
+                    <th style={{ padding: '8px 10px', textAlign: 'left', color: 'var(--text-muted)', fontWeight: 600, whiteSpace: 'nowrap' }}>From</th>
+                    <th style={{ padding: '8px 10px', textAlign: 'left', color: 'var(--text-muted)', fontWeight: 600, whiteSpace: 'nowrap' }}>To</th>
+                    <th style={{ padding: '8px 10px', textAlign: 'left', color: 'var(--text-muted)', fontWeight: 600, whiteSpace: 'nowrap' }}>Recipient List</th>
+                    <th style={{ padding: '8px 10px', textAlign: 'left', color: 'var(--text-muted)', fontWeight: 600, whiteSpace: 'nowrap' }}>Scheduled At</th>
+                    <th style={{ padding: '8px 10px', textAlign: 'left', color: 'var(--text-muted)', fontWeight: 600 }}>Status</th>
+                    <th style={{ padding: '8px 10px', textAlign: 'center', color: 'var(--text-muted)', fontWeight: 600 }}>Att.</th>
+                    <th style={{ padding: '8px 10px', textAlign: 'left', color: 'var(--text-muted)', fontWeight: 600, whiteSpace: 'nowrap' }}>Sent At</th>
+                    <th style={{ padding: '8px 10px', textAlign: 'center', color: 'var(--text-muted)', fontWeight: 600 }}>Opens</th>
+                    <th style={{ padding: '8px 10px', textAlign: 'left', color: 'var(--text-muted)', fontWeight: 600 }}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {visibleEmails.map((e, i) => {
+                    const isSel = selected.has(e.id)
+                    return (
+                      <tr key={e.id} style={{ background: isSel ? 'rgba(99,102,241,0.06)' : i % 2 === 0 ? 'transparent' : 'rgba(0,0,0,0.015)', borderBottom: '1px solid var(--border)' }}>
+                        <td style={{ padding: '7px 12px' }}>
+                          <input type="checkbox" checked={isSel} onChange={() => toggleRow(e.id)} />
+                        </td>
+                        <td style={{ padding: '7px 10px', fontFamily: 'monospace', maxWidth: 160 }}>
+                          <span style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 12 }}>{e.inbox.email}</span>
+                        </td>
+                        <td style={{ padding: '7px 10px', fontFamily: 'monospace', color: 'var(--text-muted)', maxWidth: 160 }}>
+                          <span style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 12 }}>
+                            {e.recipient.email}
+                            {e.recipient.name && <span style={{ color: 'var(--text-muted)', fontFamily: 'sans-serif', marginLeft: 4, fontSize: 11 }}>({e.recipient.name})</span>}
+                          </span>
+                        </td>
+                        <td style={{ padding: '7px 10px' }}>
+                          {e.recipient.recipientList
+                            ? <span style={{ fontSize: 10, padding: '2px 6px', borderRadius: 4, background: 'rgba(99,102,241,0.1)', color: 'var(--accent)' }}>📋 {e.recipient.recipientList.name}</span>
+                            : <span style={{ color: 'var(--text-muted)' }}>—</span>}
+                        </td>
+                        <td style={{ padding: '7px 10px', whiteSpace: 'nowrap', color: 'var(--text-muted)', fontSize: 11 }}>{fmtDT(e.scheduledAt)}</td>
+                        <td style={{ padding: '7px 10px' }}><StatusBadge status={e.status} /></td>
+                        <td style={{ padding: '7px 10px', textAlign: 'center', color: 'var(--text-muted)' }}>{e.attempts}</td>
+                        <td style={{ padding: '7px 10px', whiteSpace: 'nowrap', color: 'var(--text-muted)', fontSize: 11 }}>
+                          {e.sentAt ? fmtTime(e.sentAt) : '—'}
+                        </td>
+                        <td style={{ padding: '7px 10px', textAlign: 'center' }}>
+                          {e.status === 'Sent'
+                            ? e.openCount > 0
+                              ? <span style={{ color: '#10b981', fontWeight: 700, cursor: 'help' }} title={`First opened: ${e.openedAt ? new Date(e.openedAt).toLocaleString('en-IN') : ''}`}>👁 {e.openCount}</span>
+                              : <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>—</span>
+                            : <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>—</span>}
+                        </td>
+                        <td style={{ padding: '7px 10px' }}>
+                          <div style={{ display: 'flex', gap: 4 }}>
+                            <button className="btn btn-ghost btn-sm" style={{ fontSize: 11 }} onClick={() => onView(e)}>View</button>
+                            {e.status === 'Sent' && (
+                              <button className="btn btn-ghost btn-sm" style={{ fontSize: 10, color: 'var(--text-muted)', border: '1px dashed var(--border)' }} title="Simulate open" onClick={() => onSimOpen(e.id)}>👁</button>
+                            )}
+                            {e.status === 'Failed' && (
+                              <button className="btn btn-sm" style={{ fontSize: 11, background: '#10b981', color: '#fff' }} onClick={() => onRetry(e.id)}>Retry</button>
+                            )}
+                            {['Scheduled','Processing'].includes(e.status) && (
+                              <button className="btn btn-sm" style={{ fontSize: 11, background: '#ef4444', color: '#fff' }} onClick={() => onCancel(e.id)}>Cancel</button>
+                            )}
+                            <button className="btn btn-ghost btn-sm" style={{ fontSize: 10, color: '#ef4444', border: '1px solid #fca5a5' }} title="Delete" onClick={() => onDelete(e.id, e.status)}>🗑</button>
+                          </div>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {/* Expanded footer summary */}
+          {!loading && visibleEmails.length > 0 && (
+            <div style={{ padding: '10px 18px', borderTop: '1px solid var(--border)', background: 'rgba(0,0,0,0.02)', display: 'flex', gap: 16, fontSize: 12, color: 'var(--text-muted)', flexWrap: 'wrap' }}>
+              <span>Total: <strong style={{ color: 'var(--text)' }}>{plan.counts.total}</strong></span>
+              <span>✅ Sent: <strong style={{ color: '#10b981' }}>{plan.counts.Sent}</strong></span>
+              {plan.counts.Failed > 0 && <span>❌ Failed: <strong style={{ color: '#ef4444' }}>{plan.counts.Failed}</strong></span>}
+              {plan.counts.Scheduled > 0 && <span>⏳ Scheduled: <strong style={{ color: '#6366f1' }}>{plan.counts.Scheduled}</strong></span>}
+              {plan.opens > 0 && <span>👁 Opens: <strong style={{ color: '#6366f1' }}>{plan.opens}</strong></span>}
+              <span style={{ marginLeft: 'auto' }}>
+                Open rate: <strong style={{ color: plan.counts.Sent > 0 ? '#6366f1' : 'var(--text-muted)' }}>
+                  {plan.counts.Sent > 0 ? `${Math.round((plan.opens / plan.counts.Sent) * 100)}%` : '—'}
+                </strong>
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
 }
 
+// ── Main queue page ───────────────────────────────────────────────────────────
 export default function QueuePage() {
   const { toast } = useToast()
-  const [emails,      setEmails]      = useState<ScheduledEmail[]>([])
-  const [total,       setTotal]       = useState(0)
-  const [clients,     setClients]     = useState<Client[]>([])
-  const [inboxes,     setInboxes]     = useState<InboxOption[]>([])
-  const [plans,       setPlans]       = useState<PlanOption[]>([])
-  const [loading,     setLoading]     = useState(true)
-  const [viewEmail,   setViewEmail]   = useState<ScheduledEmail | null>(null)
 
-  // Filters
-  const [filterStatus,    setFilterStatus]    = useState('')
-  const [filterClient,    setFilterClient]    = useState('')
-  const [filterDate,      setFilterDate]      = useState('')
-  const [filterSender,    setFilterSender]    = useState('')
-  const [filterRecipient, setFilterRecipient] = useState('')
-  const [filterPlan,      setFilterPlan]      = useState('')
+  const [plans,   setPlans]   = useState<PlanSummary[]>([])
+  const [clients, setClients] = useState<Client[]>([])
+  const [loading, setLoading] = useState(true)
 
-  // API-returned per-status counts
-  const [apiStatusCounts, setApiStatusCounts] = useState<Record<string, number>>({})
+  const [filterClient, setFilterClient] = useState('')
+  const [filterStatus, setFilterStatus] = useState('')
+  const [viewEmail,    setViewEmail]    = useState<ScheduledEmail | null>(null)
 
-  // Multi-select
-  const [selected, setSelected] = useState<Set<string>>(new Set())
-  const [bulkLoading, setBulkLoading] = useState(false)
+  // Which plan is expanded
+  const [expandedId, setExpandedId] = useState<string | null>(null)
 
-  // Pagination
-  const [page, setPage] = useState(1)
-
-  // Archive
-  const [showArchive,    setShowArchive]    = useState(false)
-  const [archiveMonth,   setArchiveMonth]   = useState('')
-  const [archiveEmails,  setArchiveEmails]  = useState<ScheduledEmail[]>([])
-  const [archiveTotal,   setArchiveTotal]   = useState(0)
-  const [archivePage,    setArchivePage]    = useState(1)
-  const [archiveLoading, setArchiveLoading] = useState(false)
-  const previousMonths = getPreviousMonths(12)
-
-  // ── Fetch inboxes & plan names for dropdowns ────────────────────────────────
-  useEffect(() => {
-    Promise.all([
-      fetch('/api/inboxes').then(r => r.json()),
-      fetch('/api/scheduled-emails/plans').then(r => r.json()).catch(() => []),
-    ]).then(([inboxData, planData]) => {
-      if (Array.isArray(inboxData)) {
-        const unique: InboxOption[] = []
-        const seen = new Set<string>()
-        for (const i of inboxData) {
-          if (!seen.has(i.email)) { seen.add(i.email); unique.push({ id: i.email, email: i.email }) }
-        }
-        setInboxes(unique)
-      }
-      if (Array.isArray(planData)) setPlans(planData)
-    })
-  }, [])
-
-  const fetchQueue = useCallback(async () => {
+  const fetchPlans = useCallback(async () => {
     const params = new URLSearchParams()
-    if (filterStatus)    params.set('status',    filterStatus)
-    if (filterClient)    params.set('clientId',  filterClient)
-    if (filterDate)      params.set('date',       filterDate)
-    if (filterSender)    params.set('sender',     filterSender)
-    if (filterRecipient) params.set('recipient',  filterRecipient)
-    if (filterPlan)      params.set('plan',       filterPlan)
-    params.set('limit', String(PAGE_SIZE))
-    params.set('page',  String(page))
+    if (filterClient) params.set('clientId', filterClient)
 
-    const [q, cl] = await Promise.all([
-      fetch(`/api/scheduled-emails?${params}`, { cache: 'no-store' }).then(r => r.json()),
+    const [pd, cl] = await Promise.all([
+      fetch(`/api/scheduled-emails/by-plan?${params}`, { cache: 'no-store' }).then(r => r.json()),
       fetch('/api/clients').then(r => r.json()),
     ])
-    setEmails(q.emails || [])
-    setTotal(q.total  || 0)
-    setApiStatusCounts(q.statusCounts || {})
+    setPlans(Array.isArray(pd) ? pd : [])
     setClients(Array.isArray(cl) ? cl : [])
     setLoading(false)
-    setSelected(new Set()) // clear selection on refresh
-  }, [filterStatus, filterClient, filterDate, filterSender, filterRecipient, filterPlan, page])
+  }, [filterClient])
 
-  useEffect(() => { setPage(1) },
-    [filterStatus, filterClient, filterDate, filterSender, filterRecipient, filterPlan])
-
+  useEffect(() => { fetchPlans() }, [fetchPlans])
   useEffect(() => {
-    fetchQueue()
-    const interval = setInterval(fetchQueue, 10000)
-    return () => clearInterval(interval)
-  }, [fetchQueue])
+    const iv = setInterval(fetchPlans, 15000)
+    return () => clearInterval(iv)
+  }, [fetchPlans])
 
-  const fetchArchive = useCallback(async () => {
-    if (!archiveMonth) return
-    setArchiveLoading(true)
-    try {
-      const params = new URLSearchParams()
-      params.set('archiveMonth', archiveMonth)
-      params.set('limit', String(PAGE_SIZE))
-      params.set('page', String(archivePage))
-      const res  = await fetch(`/api/scheduled-emails?${params}`, { cache: 'no-store' })
-      const data = await res.json()
-      setArchiveEmails(data.emails || [])
-      setArchiveTotal(data.total   || 0)
-    } finally { setArchiveLoading(false) }
-  }, [archiveMonth, archivePage])
-
-  useEffect(() => {
-    if (showArchive && archiveMonth) fetchArchive()
-  }, [fetchArchive, showArchive, archiveMonth])
-
-  // ── Single-row actions ──────────────────────────────────────────────────────
+  // Per-email actions (passed into CampaignCard)
   const cancel = async (id: string) => {
     const res = await fetch(`/api/scheduled-emails/${id}/cancel`, { method: 'POST' })
     if (!res.ok) { const e = await res.json(); toast(e.error, 'error'); return }
-    toast('Email cancelled', 'success'); fetchQueue()
+    toast('Email cancelled', 'success')
+    fetchPlans()
   }
   const retry = async (id: string) => {
     const res = await fetch(`/api/scheduled-emails/${id}/retry`, { method: 'POST' })
     if (!res.ok) { const e = await res.json(); toast(e.error, 'error'); return }
-    toast('Email queued for retry', 'success'); fetchQueue()
+    toast('Email queued for retry', 'success')
+    fetchPlans()
   }
   const deleteOne = async (id: string, status: string) => {
     if (!confirm(`Delete this ${status} email record? This cannot be undone.`)) return
     const res = await fetch(`/api/scheduled-emails/${id}`, { method: 'DELETE' })
     if (!res.ok) { const e = await res.json(); toast(e.error, 'error'); return }
-    toast('Email record deleted', 'success'); fetchQueue()
+    toast('Deleted', 'success')
+    fetchPlans()
   }
   const simulateOpen = async (id: string) => {
-    try {
-      await fetch(`/api/track/open/${id}`, { cache: 'no-store' })
-      toast('✅ Open tracked! Refreshing...', 'success')
-      setTimeout(fetchQueue, 500)
-    } catch { toast('Failed to simulate open', 'error') }
+    try { await fetch(`/api/track/open/${id}`, { cache: 'no-store' }); toast('Open tracked!', 'success'); setTimeout(fetchPlans, 500) }
+    catch { toast('Failed to simulate open', 'error') }
   }
   const viewDetail = async (email: ScheduledEmail) => {
     const res  = await fetch(`/api/scheduled-emails/${email.id}`)
@@ -384,420 +515,109 @@ export default function QueuePage() {
     setViewEmail(full)
   }
 
-  // ── Bulk actions ────────────────────────────────────────────────────────────
-  const bulkAction = async (action: string, ids?: string[]) => {
-    setBulkLoading(true)
-    try {
-      const body = ids ? { action, ids } : { action }
-      const res  = await fetch('/api/scheduled-emails/bulk-action', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      })
-      const data = await res.json()
-      if (!res.ok) { toast(data.error || 'Action failed', 'error'); return }
-      toast(`Done — ${data.affected} email(s) affected`, 'success')
-      setSelected(new Set())
-      fetchQueue()
-    } catch { toast('Network error', 'error') }
-    finally   { setBulkLoading(false) }
-  }
+  // Filter plans by status
+  const visiblePlans = filterStatus
+    ? plans.filter(p => (p.counts[filterStatus as keyof typeof p.counts] ?? 0) > 0)
+    : plans
 
-  // Export CSV of current filtered view
-  const exportCSV = () => {
-    const headers = ['ID','Scheduled At','Sender','Recipient','Plan','Group','Status','Attempts','Sent At','Open Count','Error']
-    const rows = emails.map(e => [
-      e.id,
-      new Date(e.scheduledAt).toLocaleString('en-IN'),
-      e.inbox.email,
-      e.recipient.email,
-      e.schedulePlan?.name || '',
-      e.group?.name || '',
-      e.status,
-      String(e.attempts),
-      e.sentAt ? new Date(e.sentAt).toLocaleString('en-IN') : '',
-      String(e.openCount),
-      e.errorMessage || '',
-    ])
-    const csv = [headers, ...rows].map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n')
-    const blob = new Blob([csv], { type: 'text/csv' })
-    const url  = URL.createObjectURL(blob)
-    const a    = document.createElement('a'); a.href = url
-    a.download = `queue-export-${new Date().toISOString().split('T')[0]}.csv`
-    a.click(); URL.revokeObjectURL(url)
-  }
-
-  // Selection helpers
-  const toggleRow    = (id: string) => setSelected(prev => { const s = new Set(prev); s.has(id) ? s.delete(id) : s.add(id); return s })
-  const togglePage   = () => {
-    const allSelected = emails.every(e => selected.has(e.id))
-    setSelected(prev => {
-      const s = new Set(prev)
-      emails.forEach(e => allSelected ? s.delete(e.id) : s.add(e.id))
-      return s
-    })
-  }
-  const allPageSelected = emails.length > 0 && emails.every(e => selected.has(e.id))
-  const somePageSelected = emails.some(e => selected.has(e.id))
-
-  const selectedIds       = Array.from(selected)
-  const selectedEmails    = emails.filter(e => selected.has(e.id))
-  const canBulkRetry      = selectedEmails.some(e => e.status === 'Failed')
-  const canBulkCancel     = selectedEmails.some(e => ['Scheduled','Failed'].includes(e.status))
-  const canBulkDelete     = selectedEmails.length > 0 // allow delete of ANY status
-  const failedCount       = apiStatusCounts['Failed'] || 0
-
-  const hasFilter  = filterStatus || filterClient || filterDate || filterSender || filterRecipient || filterPlan
-  const totalPages = Math.ceil(total / PAGE_SIZE)
-  const archiveTotalPages = Math.ceil(archiveTotal / PAGE_SIZE)
-  const summaryLabel = filterSender ? `Sender: ${filterSender}`
-    : filterRecipient ? `Recipient: ${filterRecipient}`
-    : filterPlan      ? `Plan: ${filterPlan}`
-    : filterClient    ? (clients.find(c => c.id === filterClient)?.name || 'Client')
-    : null
-
-  // ── Inner table component ───────────────────────────────────────────────────
-  function EmailTable({ rows, selectable = false, onCancel, onRetry, onDelete, onSimOpen, onView }: {
-    rows: ScheduledEmail[]
-    selectable?: boolean
-    onCancel?: (id: string) => void
-    onRetry?: (id: string) => void
-    onDelete?: (id: string, status: string) => void
-    onSimOpen?: (id: string) => void
-    onView: (e: ScheduledEmail) => void
-  }) {
-    if (rows.length === 0) return <div className="empty-state" style={{ padding: 32 }}>No records found.</div>
-    return (
-      <div className="table-wrapper">
-        <table>
-          <thead>
-            <tr>
-              {selectable && (
-                <th style={{ width: 36 }}>
-                  <input
-                    type="checkbox"
-                    checked={allPageSelected}
-                    ref={el => { if (el) el.indeterminate = somePageSelected && !allPageSelected }}
-                    onChange={togglePage}
-                    title="Select / deselect this page"
-                  />
-                </th>
-              )}
-              <th>Scheduled At</th>
-              <th>Sender</th>
-              <th>Recipient</th>
-              <th>List</th>
-              <th>Message Set</th>
-              <th>Plan</th>
-              <th>Group</th>
-              <th>Status</th>
-              <th>Attempts</th>
-              <th>Sent At</th>
-              <th>Opens</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map(e => {
-              const isSelected = selected.has(e.id)
-              return (
-                <tr key={e.id} style={{ background: isSelected ? 'var(--accent-light, rgba(99,102,241,.08))' : undefined }}>
-                  {selectable && (
-                    <td style={{ width: 36 }}>
-                      <input type="checkbox" checked={isSelected} onChange={() => toggleRow(e.id)} />
-                    </td>
-                  )}
-                  <td className="font-mono td-muted text-sm" style={{ whiteSpace: 'nowrap' }}>
-                    {new Date(e.scheduledAt).toLocaleString('en-IN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
-                  </td>
-                  <td className="font-mono" style={{ maxWidth: 160 }}>
-                    <span className="truncate" style={{ display: 'block' }}>{e.inbox.email}</span>
-                  </td>
-                  <td className="font-mono td-muted" style={{ maxWidth: 160 }}>
-                    <span className="truncate" style={{ display: 'block' }}>{e.recipient.email}</span>
-                  </td>
-                  <td className="td-muted text-sm" style={{ maxWidth: 120 }}>
-                    {e.recipient.recipientList
-                      ? <span style={{ fontSize: 11, padding: '2px 6px', borderRadius: 4, background: 'rgba(99,102,241,0.1)', color: 'var(--accent)' }}>
-                          📋 {e.recipient.recipientList.name}
-                        </span>
-                      : <span className="text-muted">—</span>}
-                  </td>
-                  <td style={{ maxWidth: 130 }}>
-                    <span className="truncate" style={{ display: 'block', fontSize: 12 }}>{e.messageSet.name}</span>
-                  </td>
-                  <td className="td-muted text-sm" style={{ maxWidth: 140 }}>
-                    {e.schedulePlan ? (
-                      <span className="truncate" style={{ display: 'block', fontSize: 11, color: 'var(--accent-hover)' }} title={e.schedulePlan.name}>
-                        {e.schedulePlan.name.length > 20 ? e.schedulePlan.name.slice(0, 20) + '…' : e.schedulePlan.name}
-                      </span>
-                    ) : <span className="text-muted">—</span>}
-                  </td>
-                  <td className="td-muted text-sm">{e.group?.name || '—'}</td>
-                  <td><StatusBadge status={e.status} /></td>
-                  <td className="td-muted text-center">{e.attempts}</td>
-                  <td className="td-muted text-sm">
-                    {e.sentAt ? new Date(e.sentAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : '—'}
-                  </td>
-                  <td className="text-center">
-                    {e.status === 'Sent'
-                      ? e.openCount > 0
-                        ? <span title={`First opened: ${new Date(e.openedAt!).toLocaleString('en-IN')}`} style={{ color: 'var(--success)', fontWeight: 700, cursor: 'help' }}>👁 {e.openCount}</span>
-                        : <span className="td-muted text-sm" title="Not opened yet">—</span>
-                      : <span className="td-muted text-sm">—</span>
-                    }
-                  </td>
-                  <td>
-                    <div className="flex gap-2">
-                      <button className="btn btn-ghost btn-sm" onClick={() => onView(e)}>View</button>
-                      {e.status === 'Sent' && onSimOpen && (
-                        <button className="btn btn-ghost btn-sm"
-                          style={{ fontSize: 11, color: 'var(--text-muted)', border: '1px dashed var(--border)' }}
-                          title="Simulate open tracking (local only)"
-                          onClick={() => onSimOpen(e.id)}>👁 Test Open</button>
-                      )}
-                      {e.status === 'Failed' && onRetry && (
-                        <button className="btn btn-success btn-sm" onClick={() => onRetry(e.id)}>Retry</button>
-                      )}
-                      {(e.status === 'Scheduled' || e.status === 'Processing') && onCancel && (
-                        <button className="btn btn-danger btn-sm" onClick={() => onCancel(e.id)}>Cancel</button>
-                      )}
-                      {onDelete && (
-                        <button
-                          className="btn btn-ghost btn-sm"
-                          style={{ color: 'var(--danger)', border: '1px solid var(--danger)', fontSize: 11 }}
-                          title="Permanently delete this record"
-                          onClick={() => onDelete(e.id, e.status)}
-                        >🗑</button>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
-      </div>
-    )
-  }
+  // Totals across all plans
+  const globalCounts = plans.reduce((acc, p) => ({
+    Scheduled:  acc.Scheduled  + p.counts.Scheduled,
+    Processing: acc.Processing + p.counts.Processing,
+    Sent:       acc.Sent       + p.counts.Sent,
+    Failed:     acc.Failed     + p.counts.Failed,
+    Cancelled:  acc.Cancelled  + p.counts.Cancelled,
+    total:      acc.total      + p.counts.total,
+  }), { Scheduled: 0, Processing: 0, Sent: 0, Failed: 0, Cancelled: 0, total: 0 })
 
   return (
     <>
       <div className="page-header">
-        <h1 className="page-title">Queue</h1>
-        <p className="page-subtitle">Monitor and manage scheduled email jobs</p>
+        <div>
+          <h1 className="page-title">Queue</h1>
+          <p className="page-subtitle">Campaigns grouped by schedule plan — click to expand and see individual emails</p>
+        </div>
+        <div className="flex gap-2" style={{ alignItems: 'center' }}>
+          <span className="text-muted text-sm">Auto-refresh 15s</span>
+          <button className="btn btn-ghost btn-sm" onClick={() => { setLoading(true); fetchPlans() }}>🔄 Refresh</button>
+          {globalCounts.Failed > 0 && (
+            <a href="/queue" className="btn btn-danger btn-sm" style={{ fontSize: 12 }}>
+              🔁 {globalCounts.Failed} Failed
+            </a>
+          )}
+        </div>
       </div>
+
       <div className="page-body">
+        {/* ── Global status summary ─────────────────────────────────────── */}
+        <div style={{ display: 'flex', gap: 10, marginBottom: 20, flexWrap: 'wrap' }}>
+          {(['Scheduled','Processing','Sent','Failed','Cancelled'] as const).map(s => {
+            const count = globalCounts[s]
+            const active = filterStatus === s
+            return (
+              <div key={s} onClick={() => setFilterStatus(filterStatus === s ? '' : s)} style={{
+                minWidth: 110, padding: '12px 18px', borderRadius: 12, cursor: 'pointer',
+                background: active ? STATUS_COLORS[s] : 'var(--surface)',
+                border: `2px solid ${active ? STATUS_COLORS[s] : 'var(--border)'}`,
+                transition: 'all .15s', boxShadow: active ? `0 4px 14px ${STATUS_COLORS[s]}40` : undefined,
+              }}>
+                <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '.05em', textTransform: 'uppercase', color: active ? 'rgba(255,255,255,.8)' : 'var(--text-muted)' }}>{s}</div>
+                <div style={{ fontSize: 28, fontWeight: 800, marginTop: 2, color: active ? '#fff' : count > 0 ? STATUS_COLORS[s] : 'var(--text-muted)' }}>{count}</div>
+              </div>
+            )
+          })}
+          <div style={{ minWidth: 110, padding: '12px 18px', borderRadius: 12, background: 'var(--surface)', border: '2px solid var(--border)' }}>
+            <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '.05em', textTransform: 'uppercase', color: 'var(--text-muted)' }}>Campaigns</div>
+            <div style={{ fontSize: 28, fontWeight: 800, marginTop: 2 }}>{plans.length}</div>
+          </div>
+        </div>
 
-        {/* ── Top action bar: Retry All Failed + Export CSV ───────────────────── */}
-        <div style={{ display: 'flex', gap: 8, marginBottom: 14, flexWrap: 'wrap', alignItems: 'center' }}>
-          {failedCount > 0 && (
-            <button
-              className="btn btn-danger"
-              disabled={bulkLoading}
-              onClick={() => {
-                if (confirm(`Reset ALL ${failedCount} failed emails to Scheduled and retry?`))
-                  bulkAction('retry-all-failed')
-              }}
-              style={{ fontWeight: 600 }}
-            >
-              🔁 Retry All Failed ({failedCount})
-            </button>
+        {/* ── Filters ───────────────────────────────────────────────────── */}
+        <div style={{ display: 'flex', gap: 10, marginBottom: 16, alignItems: 'center', flexWrap: 'wrap' }}>
+          <SearchableSelect
+            placeholder="All clients"
+            value={filterClient}
+            onChange={setFilterClient}
+            options={clients.map(c => ({ label: c.name, value: c.id }))}
+          />
+          {(filterClient || filterStatus) && (
+            <button className="btn btn-ghost btn-sm" onClick={() => { setFilterClient(''); setFilterStatus('') }}>✕ Clear filters</button>
           )}
-          <button className="btn btn-ghost btn-sm" onClick={exportCSV} title="Download current page as CSV">
-            ⬇ Export CSV
-          </button>
-          <span className="text-muted text-sm" style={{ marginLeft: 'auto', alignSelf: 'center' }}>
-            Auto-refreshes every 10s
+          <span className="text-muted text-sm" style={{ marginLeft: 'auto' }}>
+            {visiblePlans.length} campaign{visiblePlans.length !== 1 ? 's' : ''}
+            {filterStatus ? ` with "${filterStatus}" emails` : ''}
           </span>
-          <button className="btn btn-ghost btn-sm" onClick={() => { setLoading(true); fetchQueue() }}>🔄 Refresh</button>
         </div>
 
-        {/* ── Filter bar ─────────────────────────────────────────────────────── */}
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12, alignItems: 'flex-end' }}>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-            <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.05em' }}>Sender</span>
-            <SearchableSelect placeholder="All senders" value={filterSender} onChange={setFilterSender}
-              options={inboxes.map(i => ({ label: i.email, value: i.email }))} />
+        {/* ── Campaign list ─────────────────────────────────────────────── */}
+        {loading ? (
+          <div className="empty-state"><div className="spinner" /></div>
+        ) : visiblePlans.length === 0 ? (
+          <div className="card" style={{ textAlign: 'center', padding: 48 }}>
+            <div style={{ fontSize: 48, marginBottom: 12 }}>📭</div>
+            <h3 style={{ fontWeight: 700, marginBottom: 8 }}>No campaigns yet</h3>
+            <p className="text-muted" style={{ marginBottom: 16 }}>Go to the Schedule tab to create your first campaign.</p>
+            <a href="/schedule" className="btn btn-primary">Go to Schedule →</a>
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 200 }}>
-            <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.05em' }}>Recipient</span>
-            <input className="form-input" placeholder="Search recipient email…" value={filterRecipient}
-              onChange={e => setFilterRecipient(e.target.value)} style={{ fontSize: 13 }} />
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-            <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.05em' }}>Plan</span>
-            <SearchableSelect placeholder="All plans" value={filterPlan} onChange={setFilterPlan}
-              options={plans.map(p => ({ label: p.name, value: p.name }))} />
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-            <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.05em' }}>Status</span>
-            <select className="form-select" value={filterStatus} onChange={e => setFilterStatus(e.target.value)}>
-              <option value="">All statuses</option>
-              {STATUS_LIST.map(s => <option key={s} value={s}>{s}</option>)}
-            </select>
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-            <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.05em' }}>Client</span>
-            <select className="form-select" value={filterClient} onChange={e => setFilterClient(e.target.value)}>
-              <option value="">All clients</option>
-              {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-            </select>
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-            <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.05em' }}>Date</span>
-            <div className="flex gap-1" style={{ alignItems: 'center' }}>
-              <input className="form-input" type="date" value={filterDate} onChange={e => setFilterDate(e.target.value)} style={{ width: 150 }} />
-              <button className="btn btn-ghost btn-sm"
-                style={filterDate === new Date().toLocaleDateString('en-CA') ? { background: 'var(--accent)', color: '#fff' } : {}}
-                onClick={() => { const t = new Date().toLocaleDateString('en-CA'); setFilterDate(p => p === t ? '' : t) }}>Today</button>
-            </div>
-          </div>
-          {hasFilter && (
-            <div style={{ alignSelf: 'flex-end' }}>
-              <button className="btn btn-ghost btn-sm" onClick={() => {
-                setFilterStatus(''); setFilterClient(''); setFilterDate('')
-                setFilterSender(''); setFilterRecipient(''); setFilterPlan('')
-              }}>✕ Clear all</button>
-            </div>
-          )}
-        </div>
-
-        {/* ── Status summary boxes ──────────────────────────────────────────── */}
-        <div style={{ marginBottom: 16 }}>
-          {summaryLabel && (
-            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, fontWeight: 500 }}>
-              📊 Summary for <strong style={{ color: 'var(--accent)' }}>{summaryLabel}</strong>
-            </div>
-          )}
-          <div className="flex gap-2" style={{ flexWrap: 'wrap' }}>
-            {STATUS_LIST.map(s => {
-              const count = apiStatusCounts[s] || 0
-              const isActive = filterStatus === s
-              return (
-                <div key={s} onClick={() => setFilterStatus(filterStatus === s ? '' : s)} style={{
-                  minWidth: 110, padding: '10px 16px', borderRadius: 10,
-                  background: isActive ? STATUS_COLORS[s] : 'var(--bg-card)',
-                  border: `2px solid ${isActive ? STATUS_COLORS[s] : 'var(--border)'}`,
-                  cursor: 'pointer', transition: 'all .15s',
-                  boxShadow: isActive ? '0 2px 8px rgba(0,0,0,.15)' : undefined,
-                }}>
-                  <div style={{ fontSize: 11, color: isActive ? 'rgba(255,255,255,.8)' : 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.05em' }}>{s}</div>
-                  <div style={{ fontSize: 26, fontWeight: 800, marginTop: 2, color: isActive ? '#fff' : count > 0 ? STATUS_COLORS[s] : 'var(--text-muted)' }}>{count}</div>
-                </div>
-              )
-            })}
-            <div style={{ minWidth: 110, padding: '10px 16px', borderRadius: 10, background: 'var(--bg-card)', border: '2px solid var(--border)' }}>
-              <div style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.05em' }}>Total</div>
-              <div style={{ fontSize: 26, fontWeight: 800, marginTop: 2 }}>{total}</div>
-            </div>
-          </div>
-        </div>
-
-        {/* ── Bulk actions bar (appears when rows are selected) ────────────────── */}
-        {selected.size > 0 && (
-          <div style={{
-            display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
-            padding: '10px 16px', borderRadius: 10, marginBottom: 12,
-            background: 'var(--accent)', color: '#fff',
-            boxShadow: '0 4px 16px rgba(99,102,241,.3)',
-          }}>
-            <span style={{ fontWeight: 700, fontSize: 14 }}>
-              ☑ {selected.size} selected
-            </span>
-            <div style={{ width: 1, height: 20, background: 'rgba(255,255,255,.3)' }} />
-            {canBulkRetry && (
-              <button className="btn btn-sm" disabled={bulkLoading}
-                style={{ background: 'rgba(255,255,255,.2)', color: '#fff', border: '1px solid rgba(255,255,255,.4)' }}
-                onClick={() => bulkAction('retry', selectedIds)}>
-                🔁 Retry Selected
-              </button>
-            )}
-            {canBulkCancel && (
-              <button className="btn btn-sm" disabled={bulkLoading}
-                style={{ background: 'rgba(255,255,255,.2)', color: '#fff', border: '1px solid rgba(255,255,255,.4)' }}
-                onClick={() => { if (confirm(`Cancel ${selectedIds.length} email(s)?`)) bulkAction('cancel', selectedIds) }}>
-                ✕ Cancel Selected
-              </button>
-            )}
-            {canBulkDelete && (
-              <button className="btn btn-sm" disabled={bulkLoading}
-                style={{ background: 'rgba(220,38,38,.6)', color: '#fff', border: '1px solid rgba(255,255,255,.3)' }}
-                onClick={() => { if (confirm(`Permanently DELETE ${selectedIds.length} email record(s)? This cannot be undone.`)) bulkAction('delete', selectedIds) }}>
-                🗑 Delete Selected
-              </button>
-            )}
-            <button className="btn btn-sm" disabled={bulkLoading}
-              style={{ marginLeft: 'auto', background: 'rgba(255,255,255,.15)', color: '#fff', border: '1px solid rgba(255,255,255,.3)' }}
-              onClick={() => setSelected(new Set())}>
-              Clear Selection
-            </button>
-            {bulkLoading && <div className="spinner" style={{ width: 16, height: 16, borderColor: 'rgba(255,255,255,.3)', borderTopColor: '#fff' }} />}
+        ) : (
+          <div>
+            {visiblePlans.map(plan => (
+              <CampaignCard
+                key={plan.id}
+                plan={plan}
+                expanded={expandedId === plan.id}
+                onToggle={() => setExpandedId(expandedId === plan.id ? null : plan.id)}
+                onCancel={cancel}
+                onRetry={retry}
+                onDelete={deleteOne}
+                onSimOpen={simulateOpen}
+                onView={viewDetail}
+              />
+            ))}
           </div>
         )}
-
-        {/* ── Email table ─────────────────────────────────────────────────────── */}
-        {loading ? <div className="empty-state"><div className="spinner" /></div> : (
-          <>
-            <EmailTable
-              rows={emails}
-              selectable
-              onCancel={cancel}
-              onRetry={retry}
-              onDelete={deleteOne}
-              onSimOpen={simulateOpen}
-              onView={viewDetail}
-            />
-            {totalPages > 1 && (
-              <div className="flex gap-2" style={{ marginTop: 16, alignItems: 'center', justifyContent: 'center' }}>
-                <button className="btn btn-secondary btn-sm" disabled={page === 1} onClick={() => setPage(p => Math.max(1, p - 1))}>← Prev</button>
-                <span className="text-muted text-sm">Page {page} of {totalPages} ({total} total)</span>
-                <button className="btn btn-secondary btn-sm" disabled={page === totalPages} onClick={() => setPage(p => Math.min(totalPages, p + 1))}>Next →</button>
-              </div>
-            )}
-          </>
-        )}
-
-        {/* ── Archive ─────────────────────────────────────────────────────────── */}
-        <div style={{ marginTop: 32 }}>
-          <button className="btn btn-ghost" onClick={() => setShowArchive(v => !v)}
-            style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', justifyContent: 'space-between',
-              padding: '12px 16px', border: '1px solid var(--border)', borderRadius: 10,
-              background: showArchive ? 'var(--bg-hover)' : 'var(--bg-card)' }}>
-            <span style={{ fontWeight: 600, fontSize: 14 }}>📁 Archive — Previous Months</span>
-            <span className="text-muted text-sm">{showArchive ? '▲ Collapse' : '▼ Expand'}</span>
-          </button>
-          {showArchive && (
-            <div className="card" style={{ marginTop: 12 }}>
-              <div className="filters-bar" style={{ marginBottom: 16 }}>
-                <label className="form-label" style={{ marginBottom: 0 }}>Select Month:</label>
-                <select className="form-select" value={archiveMonth}
-                  onChange={e => { setArchiveMonth(e.target.value); setArchivePage(1) }} style={{ minWidth: 200 }}>
-                  <option value="">— Choose a month —</option>
-                  {previousMonths.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
-                </select>
-                {archiveMonth && <span className="text-muted text-sm">{archiveTotal} record{archiveTotal !== 1 ? 's' : ''}</span>}
-              </div>
-              {!archiveMonth ? (
-                <div className="empty-state" style={{ padding: 24 }}><p>Select a month above to view archived emails.</p></div>
-              ) : archiveLoading ? (
-                <div className="empty-state"><div className="spinner" /></div>
-              ) : (
-                <>
-                  <EmailTable rows={archiveEmails} onView={viewDetail} />
-                  {archiveTotalPages > 1 && (
-                    <div className="flex gap-2" style={{ marginTop: 16, alignItems: 'center', justifyContent: 'center' }}>
-                      <button className="btn btn-secondary btn-sm" disabled={archivePage === 1} onClick={() => setArchivePage(p => Math.max(1, p - 1))}>← Prev</button>
-                      <span className="text-muted text-sm">Page {archivePage} of {archiveTotalPages}</span>
-                      <button className="btn btn-secondary btn-sm" disabled={archivePage === archiveTotalPages} onClick={() => setArchivePage(p => Math.min(archiveTotalPages, p + 1))}>Next →</button>
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
-          )}
-        </div>
       </div>
+
       {viewEmail && <ViewEmailModal email={viewEmail} onClose={() => setViewEmail(null)} />}
     </>
   )

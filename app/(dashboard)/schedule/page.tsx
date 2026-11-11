@@ -12,7 +12,6 @@ interface Group  { id: string; name: string; clientId: string }
 interface Inbox  { id: string; email: string; clientId: string; groupId?: string; connectionStatus: string }
 interface MessageSet { id: string; name: string; subject: string; message: string; replyTo?: string }
 interface RecipientList { id: string; name: string; description?: string; _count: { recipients: number } }
-
 interface LocalSlot extends SlotConfig {
   _localId: string
   _errors?: string[]
@@ -120,6 +119,7 @@ export default function SchedulePage() {
   // Modals
   const [modal, setModal]               = useState<ModalKind | null>(null)
   const [multiDateRowId, setMultiDate]  = useState<string | null>(null)
+  const [listGroupFilter, setListGroupFilter] = useState<Record<string, string>>({}) // rowId → group label filter
 
   const [submitting, setSubmitting] = useState(false)
 
@@ -168,6 +168,19 @@ export default function SchedulePage() {
     const row = campaigns.find(r => r.id === rowId)
     if (row && row.slots.length === 0) updateRow(rowId, { slots: [makeSlot()] })
     setModal({ kind: 'slots', rowId })
+  }
+
+  // When group is selected: auto-tick all inboxes in that group, then open the
+  // sender confirmation popup so the user can deselect any before continuing.
+  const handleGroupChange = (rowId: string, groupId: string) => {
+    const autoInboxIds = inboxes
+      .filter(i => {
+        const row = campaigns.find(r => r.id === rowId)
+        return i.clientId === (row?.clientId ?? '') && (!groupId || i.groupId === groupId)
+      })
+      .map(i => i.id)
+    updateRow(rowId, { groupId, inboxIds: autoInboxIds })
+    if (groupId) setModal({ kind: 'senders', rowId })
   }
 
   // Schedule all ready rows
@@ -330,7 +343,7 @@ export default function SchedulePage() {
                       <td style={TD}>
                         <select disabled={!row.clientId || done} value={row.groupId}
                           style={{ ...INLINE_SELECT, color: row.groupId ? 'var(--text)' : 'var(--text-muted)', opacity: !row.clientId ? 0.4 : 1 }}
-                          onChange={e => updateRow(row.id, { groupId: e.target.value, inboxIds: [] })}>
+                          onChange={e => handleGroupChange(row.id, e.target.value)}>
                           <option value="">{row.clientId ? 'Select group…' : '—'}</option>
                           {rowGroups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
                         </select>
@@ -449,83 +462,130 @@ export default function SchedulePage() {
           MODALS
       ══════════════════════════════════════════════════════════════════════ */}
       {modal && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20, backdropFilter: 'blur(2px)' }}
           onClick={() => setModal(null)}>
           <div style={{
-            background: 'var(--card)', borderRadius: 14, padding: 24, width: '100%',
-            maxWidth: modal.kind === 'slots' ? 720 : 500,
+            background: '#ffffff',
+            boxShadow: '0 20px 60px rgba(0,0,0,0.25)',
+            borderRadius: 16, padding: 28, width: '100%',
+            maxWidth: modal.kind === 'slots' ? 720 : 520,
             maxHeight: '88vh', overflowY: 'auto',
+            border: '1px solid rgba(0,0,0,0.08)',
           }} onClick={e => e.stopPropagation()}>
 
             {/* ── Senders modal ──────────────────────────────────────────── */}
             {modal.kind === 'senders' && modalRow && (
               <>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
-                  <h3 style={{ fontWeight: 700, fontSize: 16 }}>Select Sender Inboxes</h3>
-                  <button onClick={() => setModal(null)} style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 20, color: 'var(--text-muted)', lineHeight: 1 }}>✕</button>
+                  <div>
+                    <h3 style={{ fontWeight: 700, fontSize: 16, color: '#1a1a2e' }}>Confirm Sender Inboxes</h3>
+                    <p style={{ fontSize: 12, color: '#6b7280', marginTop: 2 }}>
+                      {clients.find(c => c.id === modalRow.clientId)?.name} — {groups.find(g => g.id === modalRow.groupId)?.name}
+                    </p>
+                  </div>
+                  <button onClick={() => setModal(null)} style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 20, color: '#6b7280', lineHeight: 1 }}>✕</button>
                 </div>
-                <p className="text-muted" style={{ fontSize: 12, marginBottom: 14 }}>
-                  {clients.find(c => c.id === modalRow.clientId)?.name} — {groups.find(g => g.id === modalRow.groupId)?.name}
-                </p>
+                {/* Auto-selected note */}
+                <div style={{ marginBottom: 12, padding: '10px 14px', borderRadius: 8, background: 'rgba(99,102,241,0.08)', border: '1px solid rgba(99,102,241,0.2)', fontSize: 12, color: '#4338ca' }}>
+                  ✅ All <strong>{modalInboxes.length}</strong> inboxes in this group were auto-selected. Deselect any you don't want to include.
+                </div>
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 10 }}>
                   <button className="btn btn-ghost btn-sm" onClick={() =>
                     updateRow(modalRow.id, { inboxIds: modalRow.inboxIds.length === modalInboxes.length ? [] : modalInboxes.map(i => i.id) })}>
                     {modalRow.inboxIds.length === modalInboxes.length ? 'Deselect All' : 'Select All'}
                   </button>
-                  <span className="text-muted text-sm">{modalRow.inboxIds.length} of {modalInboxes.length} selected</span>
+                  <span style={{ fontSize: 12, color: '#6b7280' }}>{modalRow.inboxIds.length} of {modalInboxes.length} selected</span>
                 </div>
                 <div className="scroll-list">
                   {modalInboxes.length === 0
                     ? <div className="empty-state" style={{ padding: 20 }}>No inboxes in this group</div>
                     : modalInboxes.map(ix => (
-                      <label key={ix.id} className="checkbox-item">
+                      <label key={ix.id} className="checkbox-item" style={{
+                        background: modalRow.inboxIds.includes(ix.id) ? 'rgba(99,102,241,0.05)' : '#f9fafb',
+                        border: modalRow.inboxIds.includes(ix.id) ? '1px solid rgba(99,102,241,0.3)' : '1px solid #e5e7eb',
+                        borderRadius: 8, padding: '10px 14px', marginBottom: 4,
+                      }}>
                         <input type="checkbox" checked={modalRow.inboxIds.includes(ix.id)}
                           onChange={() => updateRow(modalRow.id, {
                             inboxIds: modalRow.inboxIds.includes(ix.id)
                               ? modalRow.inboxIds.filter(x => x !== ix.id)
                               : [...modalRow.inboxIds, ix.id]
                           })} />
-                        <span className="font-mono" style={{ flex: 1, fontSize: 13 }}>{ix.email}</span>
+                        <span className="font-mono" style={{ flex: 1, fontSize: 13, color: '#111827' }}>{ix.email}</span>
                         <span className={`badge badge-sm ${['connected','demo_connected'].includes(ix.connectionStatus) ? 'badge-success' : 'badge-danger'}`} style={{ fontSize: 10 }}>
                           {ix.connectionStatus === 'demo_connected' ? 'Demo' : ix.connectionStatus}
                         </span>
                       </label>
                     ))}
                 </div>
-                <button className="btn btn-primary" style={{ marginTop: 16, width: '100%' }} onClick={() => setModal(null)}>
-                  Done — {modalRow.inboxIds.length} sender{modalRow.inboxIds.length !== 1 ? 's' : ''} selected
+                <button className="btn btn-primary" style={{ marginTop: 16, width: '100%', fontSize: 14 }} onClick={() => setModal(null)}>
+                  ✓ Confirm — {modalRow.inboxIds.length} sender{modalRow.inboxIds.length !== 1 ? 's' : ''} selected
                 </button>
               </>
             )}
 
             {/* ── Lists modal ───────────────────────────────────────────── */}
             {modal.kind === 'lists' && modalRow && (() => {
+              const rowListFilter = listGroupFilter[modalRow.id] || ''
+              // Extract unique "group prefixes" from list names (text before " — " or use full names)
+              const listNameGroups = Array.from(new Set(
+                recipientLists.map(l => {
+                  const parts = l.name.split(' — ')
+                  return parts.length > 1 ? parts[0].trim() : 'All'
+                })
+              )).sort()
+              const visibleLists = rowListFilter
+                ? recipientLists.filter(l => l.name.startsWith(rowListFilter))
+                : recipientLists
               const totalRec = recipientLists.filter(l => modalRow.listIds.includes(l.id)).reduce((s, l) => s + l._count.recipients, 0)
               return (
                 <>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
-                    <h3 style={{ fontWeight: 700, fontSize: 16 }}>Select Recipient Lists</h3>
-                    <button onClick={() => setModal(null)} style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 20, color: 'var(--text-muted)', lineHeight: 1 }}>✕</button>
+                    <div>
+                      <h3 style={{ fontWeight: 700, fontSize: 16, color: '#1a1a2e' }}>Select Recipient Lists</h3>
+                      <p style={{ fontSize: 12, color: '#6b7280', marginTop: 2 }}>Global lists — independent of client</p>
+                    </div>
+                    <button onClick={() => setModal(null)} style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 20, color: '#6b7280', lineHeight: 1 }}>✕</button>
                   </div>
-                  <div style={{ marginBottom: 12, padding: '8px 12px', borderRadius: 8, background: 'rgba(16,185,129,0.07)', border: '1px solid rgba(16,185,129,0.25)', fontSize: 12 }}>
-                    🌐 Global lists — independent of client. Recipients de-duplicated server-side.
+
+                  {/* Group filter dropdown */}
+                  {listNameGroups.length > 1 && (
+                    <div style={{ marginBottom: 12, display: 'flex', gap: 8, alignItems: 'center' }}>
+                      <label style={{ fontSize: 12, fontWeight: 600, color: '#374151', whiteSpace: 'nowrap' }}>Filter by group:</label>
+                      <select
+                        className="form-select"
+                        style={{ fontSize: 12, flex: 1 }}
+                        value={rowListFilter}
+                        onChange={e => setListGroupFilter(prev => ({ ...prev, [modalRow.id]: e.target.value }))}
+                      >
+                        <option value="">All groups ({recipientLists.length} lists)</option>
+                        {listNameGroups.filter(g => g !== 'All').map(g => (
+                          <option key={g} value={g}>{g} ({recipientLists.filter(l => l.name.startsWith(g)).length} lists)</option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  <div style={{ marginBottom: 10, padding: '8px 12px', borderRadius: 8, background: 'rgba(16,185,129,0.07)', border: '1px solid rgba(16,185,129,0.25)', fontSize: 12, color: '#065f46' }}>
+                    🌐 Recipients are de-duplicated server-side when multiple lists are selected.
                   </div>
                   <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 10 }}>
                     <button className="btn btn-ghost btn-sm" onClick={() =>
-                      updateRow(modalRow.id, { listIds: modalRow.listIds.length === recipientLists.length ? [] : recipientLists.map(l => l.id) })}>
-                      {modalRow.listIds.length === recipientLists.length ? 'Deselect All' : 'Select All'}
+                      updateRow(modalRow.id, { listIds: modalRow.listIds.length === visibleLists.length ? [] : visibleLists.map(l => l.id) })}>
+                      {modalRow.listIds.length === visibleLists.length && visibleLists.length > 0 ? 'Deselect All' : 'Select All'}
+                      {rowListFilter ? ' (filtered)' : ''}
                     </button>
-                    <span className="text-muted text-sm">{modalRow.listIds.length} selected · ~{totalRec} recipients</span>
+                    <span style={{ fontSize: 12, color: '#6b7280' }}>{modalRow.listIds.length} selected · ~{totalRec} recipients</span>
                   </div>
                   <div className="scroll-list">
-                    {recipientLists.length === 0
+                    {visibleLists.length === 0
                       ? <div className="empty-state" style={{ padding: 20 }}>No lists. <a href="/recipient-lists">Create one first</a>.</div>
-                      : recipientLists.map(list => {
+                      : visibleLists.map(list => {
                           const checked = modalRow.listIds.includes(list.id)
                           return (
                             <label key={list.id} className="checkbox-item" style={{
-                              background: checked ? 'rgba(16,185,129,0.06)' : undefined,
-                              border: checked ? '1px solid rgba(16,185,129,0.3)' : '1px solid transparent',
+                              background: checked ? 'rgba(16,185,129,0.06)' : '#f9fafb',
+                              border: checked ? '1px solid rgba(16,185,129,0.3)' : '1px solid #e5e7eb',
                               borderRadius: 8, padding: '10px 14px', marginBottom: 4,
                             }}>
                               <input type="checkbox" checked={checked} onChange={() =>
@@ -533,8 +593,8 @@ export default function SchedulePage() {
                                   listIds: checked ? modalRow.listIds.filter(x => x !== list.id) : [...modalRow.listIds, list.id]
                                 })} />
                               <div style={{ flex: 1 }}>
-                                <div style={{ fontWeight: 600, fontSize: 13 }}>📋 {list.name}</div>
-                                {list.description && <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{list.description}</div>}
+                                <div style={{ fontWeight: 600, fontSize: 13, color: '#111827' }}>📋 {list.name}</div>
+                                {list.description && <div style={{ fontSize: 11, color: '#6b7280' }}>{list.description}</div>}
                               </div>
                               <span style={{ fontSize: 11, fontWeight: 700, color: '#10b981', background: 'rgba(16,185,129,0.1)', padding: '2px 8px', borderRadius: 20 }}>
                                 {list._count.recipients}
@@ -543,8 +603,8 @@ export default function SchedulePage() {
                           )
                         })}
                   </div>
-                  <button className="btn btn-primary" style={{ marginTop: 16, width: '100%' }} onClick={() => setModal(null)}>
-                    Done — {modalRow.listIds.length} list{modalRow.listIds.length !== 1 ? 's' : ''} · ~{totalRec} recipients
+                  <button className="btn btn-primary" style={{ marginTop: 16, width: '100%', fontSize: 14 }} onClick={() => setModal(null)}>
+                    ✓ Done — {modalRow.listIds.length} list{modalRow.listIds.length !== 1 ? 's' : ''} · ~{totalRec} recipients
                   </button>
                 </>
               )
