@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 
-// Validate email format
 function isValidEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
 }
@@ -9,11 +8,8 @@ function isValidEmail(email: string): boolean {
 export async function POST(req: Request) {
   try {
     const body = await req.json()
-    const { clientId, groupLabel } = body
+    const { recipientListId, groupLabel } = body
 
-    // Support two input shapes:
-    //   { entries: [{email, name}, ...] }  — new format (from bulk add with CSV names)
-    //   { emails: ['a@b.com', ...] }       — legacy format (plain email list)
     type Entry = { email: string; name?: string }
     let entries: Entry[] = []
 
@@ -43,7 +39,7 @@ export async function POST(req: Request) {
           data: {
             email,
             name,
-            clientId: clientId || null,
+            recipientListId: recipientListId || null,
             groupLabel: groupLabel || null,
             status: 'active',
           },
@@ -51,14 +47,16 @@ export async function POST(req: Request) {
         results.created++
       } catch (e: unknown) {
         if ((e as { code?: string }).code === 'P2002') {
-          // Email already exists — update name if provided and name is currently null
           if (name) {
             try {
-              await prisma.recipient.updateMany({
-                where: { email, name: null },
-                data: { name },
-              })
+              await prisma.recipient.updateMany({ where: { email, name: null }, data: { name } })
             } catch { /* ignore */ }
+          }
+          if (recipientListId) {
+            await prisma.recipient.updateMany({
+              where: { email, recipientListId: null },
+              data: { recipientListId },
+            })
           }
           results.skipped++
         } else {

@@ -12,6 +12,7 @@ export async function GET(req: Request) {
     const senderSearch    = searchParams.get('sender')?.trim()    // inbox email search
     const recipientSearch = searchParams.get('recipient')?.trim() // recipient email search
     const planSearch      = searchParams.get('plan')?.trim()      // plan name search
+    const listId          = searchParams.get('listId')?.trim()    // recipient list filter
     const page  = parseInt(searchParams.get('page')  || '1')
     const limit = parseInt(searchParams.get('limit') || '50')
 
@@ -23,6 +24,7 @@ export async function GET(req: Request) {
     if (senderSearch)    where.inbox       = { email: { contains: senderSearch,    mode: 'insensitive' } }
     if (recipientSearch) where.recipient   = { email: { contains: recipientSearch, mode: 'insensitive' } }
     if (planSearch)      where.schedulePlan = { name: { contains: planSearch,      mode: 'insensitive' } }
+    if (listId)          where.recipient   = { recipientListId: listId }
 
     if (archiveMonth) {
       const [year, month] = archiveMonth.split('-').map(Number)
@@ -44,7 +46,7 @@ export async function GET(req: Request) {
         where,
         include: {
           inbox:        { select: { email: true } },
-          recipient:    { select: { email: true, name: true } },
+          recipient:    { select: { email: true, name: true, recipientList: { select: { name: true } } } },
           messageSet:   { select: { name: true, subject: true } },
           group:        { select: { name: true } },
           schedulePlan: { select: { name: true } },

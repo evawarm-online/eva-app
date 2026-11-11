@@ -52,19 +52,31 @@ model Inbox {
   scheduledEmails ScheduledEmail[]
 }
 
+model RecipientList {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  recipients Recipient[]
+}
+
 model Recipient {
-  id           String    @id @default(cuid())
-  email        String    @unique
-  name         String?
-  clientId     String?
-  groupLabel   String?
-  status       String    @default("active")
-  lastReceived DateTime?
-  isDemo       Boolean   @default(false)
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  id              String    @id @default(cuid())
+  email           String    @unique
+  name            String?
+  clientId        String?   // kept for legacy; no longer used for filtering
+  groupLabel      String?   // kept for legacy; maps to recipientListId after migration
+  recipientListId String?
+  status          String    @default("active")
+  lastReceived    DateTime?
+  isDemo          Boolean   @default(false)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
   client          Client?          @relation(fields: [clientId], references: [id])
+  recipientList   RecipientList?   @relation(fields: [recipientListId], references: [id])
   scheduledEmails ScheduledEmail[]
 }
 

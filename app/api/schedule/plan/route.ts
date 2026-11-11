@@ -10,7 +10,8 @@ export async function POST(req: Request) {
       clientId,
       groupId,
       inboxIds,
-      recipientIds,
+      recipientIds,       // legacy: explicit IDs
+      recipientListIds,   // new: list IDs (resolved server-side, de-duped)
       messageSetId,
       timezone,
       slots,
@@ -23,7 +24,7 @@ export async function POST(req: Request) {
     if (!clientId) return NextResponse.json({ error: 'Client is required' }, { status: 400 })
     if (!groupId) return NextResponse.json({ error: 'Group is required' }, { status: 400 })
     if (!inboxIds?.length) return NextResponse.json({ error: 'At least one sender inbox is required' }, { status: 400 })
-    if (!recipientIds?.length) return NextResponse.json({ error: 'At least one recipient is required' }, { status: 400 })
+    if (!recipientIds?.length && !recipientListIds?.length) return NextResponse.json({ error: 'At least one recipient or recipient list is required' }, { status: 400 })
     if (!messageSetId) return NextResponse.json({ error: 'Message set is required' }, { status: 400 })
     if (!slots?.length) return NextResponse.json({ error: 'At least one schedule slot is required' }, { status: 400 })
 
@@ -48,8 +49,18 @@ export async function POST(req: Request) {
       }, { status: 400 })
     }
 
+    // Resolve recipients: from explicit IDs + from lists (de-duped)
+    let resolvedRecipientIds: string[] = Array.isArray(recipientIds) ? recipientIds : []
+    if (recipientListIds?.length) {
+      const listRecipients = await prisma.recipient.findMany({
+        where: { recipientListId: { in: recipientListIds }, status: 'active' },
+        select: { id: true },
+      })
+      resolvedRecipientIds = [...new Set([...resolvedRecipientIds, ...listRecipients.map(r => r.id)])]
+    }
+
     // Load and validate recipients
-    const recipients = await prisma.recipient.findMany({ where: { id: { in: recipientIds } } })
+    const recipients = await prisma.recipient.findMany({ where: { id: { in: resolvedRecipientIds } } })
     const inactiveRecipients = recipients.filter(r => r.status !== 'active')
     if (inactiveRecipients.length > 0) {
       return NextResponse.json({

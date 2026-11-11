@@ -16,7 +16,7 @@ interface ScheduledEmail {
   errorMessage?: string
   generatedBody?: string
   inbox: { email: string }
-  recipient: { email: string; name?: string }
+  recipient: { email: string; name?: string; recipientList?: { name: string } }
   messageSet: { name: string; subject: string }
   group?: { name: string }
   schedulePlan?: { name: string }
@@ -486,6 +486,7 @@ export default function QueuePage() {
               <th>Scheduled At</th>
               <th>Sender</th>
               <th>Recipient</th>
+              <th>List</th>
               <th>Message Set</th>
               <th>Plan</th>
               <th>Group</th>
@@ -514,6 +515,13 @@ export default function QueuePage() {
                   </td>
                   <td className="font-mono td-muted" style={{ maxWidth: 160 }}>
                     <span className="truncate" style={{ display: 'block' }}>{e.recipient.email}</span>
+                  </td>
+                  <td className="td-muted text-sm" style={{ maxWidth: 120 }}>
+                    {e.recipient.recipientList
+                      ? <span style={{ fontSize: 11, padding: '2px 6px', borderRadius: 4, background: 'rgba(99,102,241,0.1)', color: 'var(--accent)' }}>
+                          📋 {e.recipient.recipientList.name}
+                        </span>
+                      : <span className="text-muted">—</span>}
                   </td>
                   <td style={{ maxWidth: 130 }}>
                     <span className="truncate" style={{ display: 'block', fontSize: 12 }}>{e.messageSet.name}</span>

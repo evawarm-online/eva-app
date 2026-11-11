@@ -11,8 +11,8 @@ import type { SlotConfig } from '@/lib/scheduleEngine'
 interface Client { id: string; name: string }
 interface Group { id: string; name: string; clientId: string }
 interface Inbox { id: string; email: string; clientId: string; groupId?: string; connectionStatus: string; status: string }
-interface Recipient { id: string; email: string; name?: string; status: string; clientId?: string; groupLabel?: string }
 interface MessageSet { id: string; name: string; subject: string; message: string; replyTo?: string }
+interface RecipientList { id: string; name: string; description?: string; _count: { recipients: number } }
 
 interface LocalSlot extends SlotConfig {
   _localId: string
@@ -37,7 +37,7 @@ interface PreviewMeta {
   messageSet: { name: string; subject: string }
 }
 
-const STEPS = ['Client', 'Group', 'Senders', 'Recipients', 'Message', 'Schedule']
+const STEPS = ['Client', 'Group', 'Senders', 'Recipient Lists', 'Content', 'Schedule']
 
 let _localIdCounter = 0
 function newLocalId() { return `slot-${++_localIdCounter}` }
@@ -69,16 +69,15 @@ export default function SchedulePage() {
   const [clients, setClients] = useState<Client[]>([])
   const [groups, setGroups] = useState<Group[]>([])
   const [inboxes, setInboxes] = useState<Inbox[]>([])
-  const [recipients, setRecipients] = useState<Recipient[]>([])
   const [messageSets, setMessageSets] = useState<MessageSet[]>([])
+  const [recipientLists, setRecipientLists] = useState<RecipientList[]>([])
 
   // Wizard selections
   const [selectedClient, setSelectedClient] = useState('')
   const [selectedGroup, setSelectedGroup] = useState('')
   const [selectedInboxes, setSelectedInboxes] = useState<string[]>([])
-  const [selectedRecipients, setSelectedRecipients] = useState<string[]>([])
+  const [selectedLists, setSelectedLists] = useState<string[]>([])
   const [selectedMessageSet, setSelectedMessageSet] = useState('')
-  const [filterRecipientGroup, setFilterRecipientGroup] = useState('') // filter inside recipients step
 
   // Schedule Plan
   const [planName, setPlanName] = useState('')
@@ -96,18 +95,18 @@ export default function SchedulePage() {
   const [confirmedCount, setConfirmedCount] = useState(0)
 
   const fetchData = useCallback(async () => {
-    const [cl, gr, ix, re, ms] = await Promise.all([
+    const [cl, gr, ix, ms, rl] = await Promise.all([
       fetch('/api/clients').then(r => r.json()),
       fetch('/api/groups').then(r => r.json()),
       fetch('/api/inboxes').then(r => r.json()),
-      fetch('/api/recipients').then(r => r.json()),
       fetch('/api/message-sets').then(r => r.json()),
+      fetch('/api/recipient-lists').then(r => r.json()),
     ])
     setClients(Array.isArray(cl) ? cl : [])
     setGroups(Array.isArray(gr) ? gr : [])
     setInboxes(Array.isArray(ix) ? ix : [])
-    setRecipients(Array.isArray(re) ? re : [])
     setMessageSets(Array.isArray(ms) ? ms : [])
+    setRecipientLists(Array.isArray(rl) ? rl : [])
   }, [])
 
   useEffect(() => { fetchData() }, [fetchData])
@@ -125,42 +124,24 @@ export default function SchedulePage() {
     }
   }, [step])
 
-  // Reset email count per slot to spread across recipients
-  useEffect(() => {
-    if (step === 5 && selectedRecipients.length > 0) {
-      setSlots(prev => prev.map((s, i) => ({
-        ...s,
-        emailCount: i === 0 ? Math.min(selectedRecipients.length, 5) : s.emailCount,
-      })))
-      setPreview(null)
-    }
-  }, [step, selectedRecipients.length])
-
   const filteredGroups = groups.filter(g => g.clientId === selectedClient)
   const filteredInboxes = inboxes.filter(i => i.clientId === selectedClient && (!selectedGroup || i.groupId === selectedGroup))
 
-  // ── Recipients are GLOBAL (not client-scoped) ─────────────────────────────
-  // Collect all unique groupLabels across all recipients for the filter dropdown
-  const allRecipientGroups = Array.from(
-    new Set(recipients.filter(r => r.groupLabel).map(r => r.groupLabel as string))
-  ).sort()
-  const activeRecipients = recipients.filter(r =>
-    r.status === 'active' &&
-    (!filterRecipientGroup || r.groupLabel === filterRecipientGroup)
-  )
+  // Estimated recipient count across selected lists (de-duped server-side)
+  const estimatedRecipientCount = recipientLists
+    .filter(l => selectedLists.includes(l.id))
+    .reduce((sum, l) => sum + l._count.recipients, 0)
 
   const selectedMsgSet = messageSets.find(m => m.id === selectedMessageSet)
 
   const toggleInbox = (id: string) => setSelectedInboxes(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id])
-  const toggleRecipient = (id: string) => setSelectedRecipients(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id])
   const toggleAllInboxes = () => setSelectedInboxes(selectedInboxes.length === filteredInboxes.length ? [] : filteredInboxes.map(i => i.id))
-  const toggleAllRecipients = () => setSelectedRecipients(selectedRecipients.length === activeRecipients.length ? [] : activeRecipients.map(r => r.id))
 
   const canNext = [
     selectedClient,
     selectedGroup,
     selectedInboxes.length > 0,
-    selectedRecipients.length > 0,
+    selectedLists.length > 0,
     selectedMessageSet,
     slots.length > 0,
   ]
@@ -220,7 +201,7 @@ export default function SchedulePage() {
           clientId: selectedClient,
           groupId: selectedGroup,
           inboxIds: selectedInboxes,
-          recipientIds: selectedRecipients,
+          recipientListIds: selectedLists,
           messageSetId: selectedMessageSet,
           timezone,
           sendMode,
@@ -264,7 +245,7 @@ export default function SchedulePage() {
           clientId: selectedClient,
           groupId: selectedGroup,
           inboxIds: selectedInboxes,
-          recipientIds: selectedRecipients,
+          recipientListIds: selectedLists,
           messageSetId: selectedMessageSet,
           timezone,
           sendMode,
@@ -289,8 +270,7 @@ export default function SchedulePage() {
   const reset = () => {
     setStep(0)
     setSelectedClient(''); setSelectedGroup(''); setSelectedInboxes([])
-    setSelectedRecipients([]); setSelectedMessageSet('')
-    setFilterRecipientGroup('')
+    setSelectedLists([]); setSelectedMessageSet('')
     setPlanName(''); setSlots([makeSlot()])
     setPreview(null); setConfirmed(false)
   }
@@ -356,9 +336,9 @@ export default function SchedulePage() {
         {/* Step 1: Group */}
         {step === 1 && (
           <div className="card">
-            <h3 className="section-title mb-3">Step 2 — Select Group</h3>
+            <h3 className="section-title mb-3">Step 2 — Select Sender Group</h3>
             <div className="form-group" style={{ maxWidth: 320 }}>
-              <label className="form-label">Group (for {clients.find(c => c.id === selectedClient)?.name})</label>
+              <label className="form-label">Sender Group (for {clients.find(c => c.id === selectedClient)?.name})</label>
               <select className="form-select" value={selectedGroup} onChange={e => setSelectedGroup(e.target.value)}>
                 <option value="">Select a group...</option>
                 {filteredGroups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
@@ -401,80 +381,71 @@ export default function SchedulePage() {
           </div>
         )}
 
-        {/* Step 3: Recipients */}
+        {/* Step 3: Recipient Lists */}
         {step === 3 && (
           <div className="card">
-            <h3 className="section-title mb-3">Step 4 — Select Recipients</h3>
+            <h3 className="section-title mb-3">Step 4 — Select Recipient List(s)</h3>
 
-            {/* Global recipients note + group-label filter */}
             <div style={{
               marginBottom: 14, padding: '10px 14px', borderRadius: 8,
               background: 'rgba(16,185,129,0.07)', border: '1px solid rgba(16,185,129,0.25)',
-              fontSize: 13, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
+              fontSize: 13,
             }}>
-              <span>🌐</span>
-              <span style={{ flex: 1 }}>
-                Showing <strong>all recipients</strong> — independent of the selected client.
-                Use the filter below to narrow by recipient group.
-              </span>
-              <select
-                className="form-select"
-                style={{ minWidth: 190, fontSize: 12 }}
-                value={filterRecipientGroup}
-                onChange={e => { setFilterRecipientGroup(e.target.value); setSelectedRecipients([]) }}
-              >
-                <option value="">All groups ({recipients.filter(r => r.status === 'active').length} active)</option>
-                {allRecipientGroups.map(g => (
-                  <option key={g} value={g}>
-                    {g} ({recipients.filter(r => r.status === 'active' && r.groupLabel === g).length})
-                  </option>
-                ))}
-              </select>
+              🌐 All global lists shown — independent of the selected client. Select multiple lists; recipients will be de-duplicated server-side.
             </div>
 
-            <div className="flex gap-2 mb-3" style={{ alignItems: 'center' }}>
-              <button className="btn btn-ghost btn-sm" onClick={toggleAllRecipients}>
-                {selectedRecipients.length === activeRecipients.length && activeRecipients.length > 0 ? 'Deselect All' : 'Select All'}
-              </button>
-              <span className="text-muted text-sm">{selectedRecipients.length} selected</span>
-            </div>
+            {recipientLists.length === 0 ? (
+              <div className="empty-state" style={{ padding: 24 }}>
+                <p>No recipient lists found. <a href="/recipient-lists">Create a list first</a>.</p>
+              </div>
+            ) : (
+              <div className="scroll-list">
+                {recipientLists.map(list => {
+                  const checked = selectedLists.includes(list.id)
+                  return (
+                    <label key={list.id} className="checkbox-item" style={{
+                      background: checked ? 'rgba(99,102,241,0.06)' : undefined,
+                      border: checked ? '1px solid rgba(99,102,241,0.3)' : '1px solid transparent',
+                      borderRadius: 8, padding: '10px 14px', marginBottom: 4,
+                    }}>
+                      <input type="checkbox" checked={checked}
+                        onChange={() => setSelectedLists(prev =>
+                          prev.includes(list.id) ? prev.filter(x => x !== list.id) : [...prev, list.id]
+                        )} />
+                      <div style={{ flex: 1 }}>
+                        <div style={{ fontWeight: 600 }}>📋 {list.name}</div>
+                        {list.description && <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{list.description}</div>}
+                      </div>
+                      <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--accent)', background: 'rgba(99,102,241,0.1)', padding: '2px 8px', borderRadius: 20 }}>
+                        {list._count.recipients} recipients
+                      </span>
+                    </label>
+                  )
+                })}
+              </div>
+            )}
 
-            <div className="scroll-list">
-              {activeRecipients.length === 0 ? (
-                <div className="empty-state" style={{ padding: 24 }}>
-                  <p style={{ marginBottom: 8 }}>No active recipients found{filterRecipientGroup ? ` in group "${filterRecipientGroup}"` : ''}.</p>
-                  <p className="text-muted text-sm">
-                    Go to the <strong>Recipients</strong> tab to add recipients.
-                  </p>
-                </div>
-              ) : activeRecipients.map(r => (
-                <label key={r.id} className="checkbox-item">
-                  <input type="checkbox" checked={selectedRecipients.includes(r.id)} onChange={() => toggleRecipient(r.id)} />
-                  <span className="font-mono" style={{ flex: 1 }}>{r.email}</span>
-                  {r.name && <span className="text-muted text-sm">{r.name}</span>}
-                  {r.groupLabel && (
-                    <span style={{ fontSize: 10, padding: '2px 6px', borderRadius: 4, background: 'rgba(99,102,241,0.12)', color: 'var(--accent)', fontWeight: 600 }}>
-                      {r.groupLabel}
-                    </span>
-                  )}
-                </label>
-              ))}
-            </div>
+            {selectedLists.length > 0 && (
+              <div style={{ marginTop: 12, padding: '8px 12px', borderRadius: 8, background: 'rgba(99,102,241,0.08)', fontSize: 13 }}>
+                ✅ {selectedLists.length} list{selectedLists.length !== 1 ? 's' : ''} selected · ~{estimatedRecipientCount} recipients (de-duplicated server-side)
+              </div>
+            )}
+
             <div className="flex gap-2 mt-3">
               <button className="btn btn-secondary" onClick={() => setStep(2)}>← Back</button>
-              <button className="btn btn-primary" disabled={!canNext[3]} onClick={() => setStep(4)}>Next →</button>
+              <button className="btn btn-primary" disabled={selectedLists.length === 0} onClick={() => setStep(4)}>Next →</button>
             </div>
           </div>
         )}
 
-        {/* Step 4: Message */}
+        {/* Step 4: Content */}
         {step === 4 && (
           <div className="card">
-            <h3 className="section-title mb-3">Step 5 — Select Message Set</h3>
+            <h3 className="section-title mb-3">Step 5 — Select Content</h3>
             <div className="form-group" style={{ maxWidth: 320 }}>
-              <label className="form-label">Message Set</label>
+              <label className="form-label">Content Template</label>
               <select className="form-select" value={selectedMessageSet} onChange={e => setSelectedMessageSet(e.target.value)}>
-                <option value="">Select a message set...</option>
+                <option value="">Select a content template...</option>
                 {messageSets.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
               </select>
             </div>
@@ -521,12 +492,12 @@ export default function SchedulePage() {
                 </span>
                 <span className="plan-context-sep">·</span>
                 <span className="plan-context-item">
-                  <span className="plan-context-label">Recipients</span>
-                  <span className="plan-context-value">{selectedRecipients.length}</span>
+                  <span className="plan-context-label">Lists</span>
+                  <span className="plan-context-value">{selectedLists.length} list{selectedLists.length !== 1 ? 's' : ''} (~{estimatedRecipientCount})</span>
                 </span>
                 <span className="plan-context-sep">·</span>
                 <span className="plan-context-item">
-                  <span className="plan-context-label">Message</span>
+                  <span className="plan-context-label">Content</span>
                   <span className="plan-context-value">{messageSets.find(m => m.id === selectedMessageSet)?.name}</span>
                 </span>
               </div>
@@ -561,7 +532,7 @@ export default function SchedulePage() {
                   <div style={{ fontWeight: 700, fontSize: 13 }}>Broadcast Mode</div>
                   <div className="text-muted" style={{ fontSize: 12, marginTop: 2 }}>
                     Every sender sends to every recipient ·{' '}
-                    <strong>{selectedInboxes.length} × {selectedRecipients.length} = {selectedInboxes.length * selectedRecipients.length} emails</strong>
+                    <strong>{selectedInboxes.length} × ~{estimatedRecipientCount} = ~{selectedInboxes.length * estimatedRecipientCount} emails</strong>
                   </div>
                 </div>
               </div>
@@ -611,7 +582,7 @@ export default function SchedulePage() {
               timezone={timezone}
               sendMode={sendMode}
               inboxCount={selectedInboxes.length}
-              recipientCount={selectedRecipients.length}
+              recipientCount={estimatedRecipientCount}
             />
 
             {/* Actions */}
@@ -642,7 +613,7 @@ export default function SchedulePage() {
                 />
 
                 <div className="warning-box" style={{ marginTop: 16, marginBottom: 16 }}>
-                  Review the schedule above. Click <strong>Confirm & Schedule</strong> to create these queue entries.
+                  Review the schedule above. Click <strong>Confirm &amp; Schedule</strong> to create these queue entries.
                 </div>
                 <button className="btn btn-primary btn-lg" onClick={confirmSchedule} disabled={confirming}>
                   {confirming

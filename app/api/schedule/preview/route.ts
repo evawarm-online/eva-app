@@ -9,11 +9,12 @@ export async function POST(req: Request) {
       clientId,
       groupId,
       inboxIds,
-      recipientIds,
+      recipientIds,       // legacy: array of explicit recipient IDs
+      recipientListIds,   // new: array of RecipientList IDs (resolved server-side, de-duped)
       messageSetId,
       timezone,
-      sendMode,  // 'roundrobin' | 'broadcast'
-      slots, // new multi-slot format: SlotConfig[]
+      sendMode,
+      slots,
       // Legacy single-slot format (backward compat)
       startDate,
       startTime,
@@ -22,11 +23,9 @@ export async function POST(req: Request) {
     } = body
     const mode: SendMode = sendMode === 'broadcast' ? 'broadcast' : 'roundrobin'
 
-    // Validation — common fields
     if (!clientId) return NextResponse.json({ error: 'Client is required' }, { status: 400 })
     if (!groupId) return NextResponse.json({ error: 'Group is required' }, { status: 400 })
     if (!inboxIds?.length) return NextResponse.json({ error: 'At least one sender inbox is required' }, { status: 400 })
-    if (!recipientIds?.length) return NextResponse.json({ error: 'At least one recipient is required' }, { status: 400 })
     if (!messageSetId) return NextResponse.json({ error: 'Message set is required' }, { status: 400 })
 
     // Validate message set
@@ -44,8 +43,20 @@ export async function POST(req: Request) {
       }, { status: 400 })
     }
 
-    // Validate recipients
-    const recipients = await prisma.recipient.findMany({ where: { id: { in: recipientIds } } })
+    // Resolve recipients: from explicit IDs + from lists (de-duped)
+    let resolvedIds: string[] = Array.isArray(recipientIds) ? recipientIds : []
+    if (recipientListIds?.length) {
+      const listRecipients = await prisma.recipient.findMany({
+        where: { recipientListId: { in: recipientListIds }, status: 'active' },
+        select: { id: true },
+      })
+      resolvedIds = [...new Set([...resolvedIds, ...listRecipients.map(r => r.id)])]
+    }
+    if (!resolvedIds.length) {
+      return NextResponse.json({ error: 'At least one recipient is required (select a recipient list)' }, { status: 400 })
+    }
+
+    const recipients = await prisma.recipient.findMany({ where: { id: { in: resolvedIds } } })
     const inactiveRecipients = recipients.filter(r => r.status !== 'active')
     if (inactiveRecipients.length > 0) {
       return NextResponse.json({
@@ -57,7 +68,6 @@ export async function POST(req: Request) {
 
     // Multi-slot path
     if (slots && Array.isArray(slots) && slots.length > 0) {
-      // Validate all slots
       const slotErrors: Record<number, string[]> = {}
       slots.forEach((slot: SlotConfig, i: number) => {
         const errs = validateSlot(slot, tz)
@@ -67,10 +77,7 @@ export async function POST(req: Request) {
         return NextResponse.json({ error: 'Slot validation failed', slotErrors }, { status: 400 })
       }
 
-      // Detect conflicts (warning only — not blocking)
       const conflicts = detectConflicts(slots)
-
-      // Generate jobs
       const inboxEntries = inboxes.map(i => ({ id: i.id, email: i.email }))
       const recipientEntries = recipients.map(r => ({ id: r.id, email: r.email }))
       const jobs = generateScheduleJobs(slots, inboxEntries, recipientEntries, messageSetId, tz, mode)
@@ -79,7 +86,6 @@ export async function POST(req: Request) {
         return NextResponse.json({ error: 'No email jobs were generated. Check slot email counts.' }, { status: 400 })
       }
 
-      // Build preview with message set names per job
       const usedMsgSetIds = [...new Set(jobs.map(j => j.messageSetId))]
       const msgSets = await prisma.messageSet.findMany({ where: { id: { in: usedMsgSetIds } } })
       const msgSetMap = Object.fromEntries(msgSets.map(m => [m.id, m]))
@@ -90,7 +96,6 @@ export async function POST(req: Request) {
         messageSetSubject: msgSetMap[j.messageSetId]?.subject ?? '—',
       }))
 
-      // Summary stats
       const dates = jobs.map(j => j.scheduledAt).sort()
 
       return NextResponse.json({
@@ -106,7 +111,7 @@ export async function POST(req: Request) {
       })
     }
 
-    // Legacy single-slot path (backward compatible)
+    // Legacy single-slot path
     if (!startDate || !startTime) {
       return NextResponse.json({ error: 'Date and time are required' }, { status: 400 })
     }
@@ -114,7 +119,7 @@ export async function POST(req: Request) {
     const legacySlot: SlotConfig = {
       scheduledDate: startDate,
       startTime,
-      emailCount: Math.min(count || recipientIds.length, recipientIds.length),
+      emailCount: Math.min(count || resolvedIds.length, resolvedIds.length),
       intervalMinutes: intervalMinutes || 0,
     }
 

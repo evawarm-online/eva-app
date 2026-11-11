@@ -282,8 +282,8 @@ export default function GroupsPage() {
   return (
     <>
       <div className="page-header">
-        <h1 className="page-title">Groups</h1>
-        <p className="page-subtitle">Organize inboxes into groups per client for campaign targeting</p>
+        <h1 className="page-title">Sender Groups</h1>
+        <p className="page-subtitle">Manage sender groups (inbox batches) per client</p>
       </div>
       <div className="page-body">
         <div className="filters-bar" style={{ display: 'flex', gap: 12, alignItems: 'center', marginBottom: 20, flexWrap: 'wrap' }}>

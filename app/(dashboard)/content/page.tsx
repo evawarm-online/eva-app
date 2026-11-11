@@ -156,8 +156,8 @@ export default function ContentPage() {
   return (
     <>
       <div className="page-header">
-        <h1 className="page-title">Content</h1>
-        <p className="page-subtitle">Reusable message sets for email scheduling</p>
+        <h1 className="page-title">Content Library</h1>
+        <p className="page-subtitle">Global content templates — reusable across all clients</p>
       </div>
       <div className="page-body">
         <div className="section-header">

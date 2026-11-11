@@ -1,0 +1,479 @@
+'use client'
+import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useToast } from '@/components/ToastProvider'
+
+interface RecipientList {
+  id: string
+  name: string
+  description?: string
+  createdAt: string
+  updatedAt: string
+  _count: { recipients: number }
+}
+
+interface Recipient {
+  id: string
+  email: string
+  name?: string
+  status: string
+  recipientListId?: string
+}
+
+// ── Create / Rename List Modal ─────────────────────────────────────────────────
+function ListModal({ existing, onClose, onSave }: {
+  existing?: RecipientList | null
+  onClose: () => void
+  onSave: () => void
+}) {
+  const { toast } = useToast()
+  const [name, setName] = useState(existing?.name || '')
+  const [description, setDescription] = useState(existing?.description || '')
+  const [saving, setSaving] = useState(false)
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!name.trim()) { toast('Name is required', 'error'); return }
+    setSaving(true)
+    try {
+      const res = await fetch(
+        existing ? `/api/recipient-lists/${existing.id}` : '/api/recipient-lists',
+        {
+          method: existing ? 'PUT' : 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: name.trim(), description: description.trim() || null }),
+        }
+      )
+      if (!res.ok) { const err = await res.json(); toast(err.error || 'Failed', 'error'); return }
+      toast(existing ? 'List renamed' : 'List created', 'success')
+      onSave(); onClose()
+    } catch { toast('Network error', 'error') }
+    finally { setSaving(false) }
+  }
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal" onClick={e => e.stopPropagation()}>
+        <div className="modal-header">
+          <h2 className="modal-title">{existing ? 'Rename List' : 'Create Recipient List'}</h2>
+          <button className="btn btn-ghost" onClick={onClose}>✕</button>
+        </div>
+        <form onSubmit={handleSubmit}>
+          <div className="modal-body">
+            <div className="form-group">
+              <label className="form-label">List Name *</label>
+              <input className="form-input" required value={name}
+                onChange={e => setName(e.target.value)} placeholder="e.g. Warm Leads Oct 2026" autoFocus />
+            </div>
+            <div className="form-group">
+              <label className="form-label">Description (optional)</label>
+              <input className="form-input" value={description}
+                onChange={e => setDescription(e.target.value)} placeholder="Short description of this list" />
+            </div>
+          </div>
+          <div className="modal-footer">
+            <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
+            <button type="submit" className="btn btn-primary" disabled={saving}>
+              {saving ? 'Saving...' : existing ? 'Rename' : 'Create List'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  )
+}
+
+// ── Add Recipients Modal ───────────────────────────────────────────────────────
+function AddRecipientsModal({ list, onClose, onSave }: {
+  list: RecipientList
+  onClose: () => void
+  onSave: () => void
+}) {
+  const { toast } = useToast()
+  const [raw, setRaw] = useState('')
+  const [format, setFormat] = useState<'email' | 'csv'>('email')
+  const [saving, setSaving] = useState(false)
+
+  const parsed = useMemo(() => {
+    return raw.split('\n').map(l => l.trim()).filter(Boolean).map(line => {
+      const parts = line.split(',').map(p => p.trim())
+      return { email: parts[0] || '', name: parts[1] || '' }
+    })
+  }, [raw])
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!parsed.length) { toast('No entries entered', 'error'); return }
+    setSaving(true)
+    try {
+      const res = await fetch(`/api/recipient-lists/${list.id}/recipients`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ entries: parsed }),
+      })
+      const data = await res.json()
+      toast(
+        `Created: ${data.created ?? 0}, Assigned: ${data.assigned ?? 0}, Skipped: ${data.skipped ?? 0}`,
+        'success'
+      )
+      onSave(); onClose()
+    } catch { toast('Network error', 'error') }
+    finally { setSaving(false) }
+  }
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal" style={{ maxWidth: 560 }} onClick={e => e.stopPropagation()}>
+        <div className="modal-header">
+          <h2 className="modal-title">Add Recipients to &quot;{list.name}&quot;</h2>
+          <button className="btn btn-ghost" onClick={onClose}>✕</button>
+        </div>
+        <form onSubmit={handleSubmit}>
+          <div className="modal-body">
+            <div className="form-group">
+              <label className="form-label">Input Format</label>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button type="button" className={`btn btn-sm ${format === 'email' ? 'btn-primary' : 'btn-secondary'}`}
+                  onClick={() => setFormat('email')}>Email only</button>
+                <button type="button" className={`btn btn-sm ${format === 'csv' ? 'btn-primary' : 'btn-secondary'}`}
+                  onClick={() => setFormat('csv')}>Email, Name (CSV)</button>
+              </div>
+            </div>
+            <div className="form-group">
+              <label className="form-label">
+                {format === 'csv' ? 'One entry per line: email, name' : 'Email Addresses (one per line) *'}
+              </label>
+              <textarea className="form-textarea" required rows={8} value={raw}
+                onChange={e => setRaw(e.target.value)}
+                placeholder={format === 'csv'
+                  ? 'john@example.com, John Smith\njane@example.com, Jane Doe'
+                  : 'john@example.com\njane@example.com'} />
+              <p className="text-muted text-sm mt-2">
+                {parsed.length} entr{parsed.length !== 1 ? 'ies' : 'y'} entered
+              </p>
+            </div>
+            <div style={{
+              background: 'rgba(59,130,246,0.08)', border: '1px solid rgba(59,130,246,0.2)',
+              borderRadius: 8, padding: '10px 14px', fontSize: 12, color: 'var(--color-muted)',
+            }}>
+              💡 Existing recipients will be assigned to this list. Duplicates within the list are skipped.
+            </div>
+          </div>
+          <div className="modal-footer">
+            <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
+            <button type="submit" className="btn btn-primary" disabled={saving}>
+              {saving ? 'Adding...' : `Add ${parsed.length || ''} Recipient${parsed.length !== 1 ? 's' : ''}`}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  )
+}
+
+// ── List Detail Slide-Over Panel ───────────────────────────────────────────────
+function ListDetailPanel({ list, onClose, onRefresh }: {
+  list: RecipientList
+  onClose: () => void
+  onRefresh: () => void
+}) {
+  const { toast } = useToast()
+  const [recipients, setRecipients] = useState<Recipient[]>([])
+  const [loading, setLoading] = useState(true)
+  const [search, setSearch] = useState('')
+  const [showAdd, setShowAdd] = useState(false)
+
+  const fetchRecipients = useCallback(async () => {
+    setLoading(true)
+    const res = await fetch(`/api/recipient-lists/${list.id}/recipients`)
+    const data = await res.json()
+    setRecipients(Array.isArray(data) ? data : [])
+    setLoading(false)
+  }, [list.id])
+
+  useEffect(() => { fetchRecipients() }, [fetchRecipients])
+
+  const filtered = useMemo(() => {
+    if (!search) return recipients
+    const q = search.toLowerCase()
+    return recipients.filter(r => r.email.toLowerCase().includes(q) || (r.name || '').toLowerCase().includes(q))
+  }, [recipients, search])
+
+  const removeFromList = async (id: string, email: string) => {
+    if (!confirm(`Remove ${email} from this list? The recipient record is kept.`)) return
+    await fetch(`/api/recipients/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ recipientListId: null }),
+    })
+    toast('Removed from list', 'success')
+    fetchRecipients()
+    onRefresh()
+  }
+
+  const deleteRecipient = async (id: string, email: string) => {
+    if (!confirm(`Permanently delete ${email}? All scheduled emails for this recipient will also be deleted.`)) return
+    const res = await fetch(`/api/recipients/${id}`, { method: 'DELETE' })
+    if (!res.ok) { const err = await res.json(); toast(err.error || 'Delete failed', 'error'); return }
+    toast(`${email} deleted`, 'success')
+    fetchRecipients()
+    onRefresh()
+  }
+
+  return (
+    <div style={{
+      position: 'fixed', inset: 0, zIndex: 100,
+      background: 'rgba(0,0,0,0.4)',
+      display: 'flex', alignItems: 'flex-start', justifyContent: 'flex-end',
+    }} onClick={onClose}>
+      <div style={{
+        width: 480, maxWidth: '95vw', height: '100vh',
+        background: 'var(--bg-card, var(--color-surface))',
+        boxShadow: '-4px 0 24px rgba(0,0,0,0.2)',
+        display: 'flex', flexDirection: 'column', overflow: 'hidden',
+      }} onClick={e => e.stopPropagation()}>
+
+        {/* Header */}
+        <div style={{ padding: '20px 24px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 12 }}>
+          <div style={{ flex: 1 }}>
+            <div style={{ fontWeight: 700, fontSize: 16 }}>📋 {list.name}</div>
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+              {list._count.recipients} recipient{list._count.recipients !== 1 ? 's' : ''}
+              {list.description && ` · ${list.description}`}
+            </div>
+          </div>
+          <button className="btn btn-primary btn-sm" onClick={() => setShowAdd(true)}>+ Add</button>
+          <button className="btn btn-ghost btn-sm" onClick={onClose}>✕</button>
+        </div>
+
+        {/* Search */}
+        <div style={{ padding: '12px 24px', borderBottom: '1px solid var(--border)' }}>
+          <input className="form-input" style={{ marginBottom: 0 }}
+            placeholder="Search email or name…" value={search} onChange={e => setSearch(e.target.value)} />
+        </div>
+
+        {/* Recipient list */}
+        <div style={{ flex: 1, overflowY: 'auto', padding: '8px 0' }}>
+          {loading ? (
+            <div className="empty-state"><div className="spinner" /></div>
+          ) : filtered.length === 0 ? (
+            <div className="empty-state" style={{ padding: 32 }}>
+              <p>{search ? 'No recipients match your search.' : 'No recipients in this list yet.'}</p>
+              {!search && (
+                <button className="btn btn-primary btn-sm" style={{ marginTop: 12 }} onClick={() => setShowAdd(true)}>
+                  + Add Recipients
+                </button>
+              )}
+            </div>
+          ) : filtered.map(r => (
+            <div key={r.id} style={{
+              display: 'flex', alignItems: 'center', gap: 10,
+              padding: '10px 24px', borderBottom: '1px solid var(--border)',
+            }}>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontFamily: 'monospace', fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {r.email}
+                </div>
+                {r.name && <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{r.name}</div>}
+              </div>
+              <span className={`badge ${r.status === 'active' ? 'badge-success' : 'badge-muted'}`} style={{ fontSize: 10 }}>
+                {r.status}
+              </span>
+              <button className="btn btn-ghost btn-sm" style={{ fontSize: 11, color: 'var(--text-muted)' }}
+                onClick={() => removeFromList(r.id, r.email)}>Remove</button>
+              <button className="btn btn-danger btn-sm" style={{ fontSize: 11 }}
+                onClick={() => deleteRecipient(r.id, r.email)}>Delete</button>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {showAdd && (
+        <AddRecipientsModal list={list} onClose={() => setShowAdd(false)}
+          onSave={() => { fetchRecipients(); onRefresh() }} />
+      )}
+    </div>
+  )
+}
+
+// ── List Box Card ──────────────────────────────────────────────────────────────
+function ListCard({ list, onSelect, onRename, onDelete }: {
+  list: RecipientList
+  onSelect: () => void
+  onRename: () => void
+  onDelete: () => void
+}) {
+  return (
+    <div
+      style={{
+        background: 'var(--bg-card, var(--color-surface))',
+        border: '1.5px solid var(--border)',
+        borderRadius: 14, padding: 20,
+        display: 'flex', flexDirection: 'column', gap: 12,
+        transition: 'box-shadow 0.2s, border-color 0.2s',
+      }}
+      onMouseEnter={e => {
+        const el = e.currentTarget as HTMLDivElement
+        el.style.borderColor = 'var(--accent)'
+        el.style.boxShadow = '0 4px 16px rgba(99,102,241,0.15)'
+      }}
+      onMouseLeave={e => {
+        const el = e.currentTarget as HTMLDivElement
+        el.style.borderColor = 'var(--border)'
+        el.style.boxShadow = 'none'
+      }}
+    >
+      {/* Icon + Name */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+        <div style={{
+          width: 46, height: 46, borderRadius: 12,
+          background: 'linear-gradient(135deg, var(--accent), #8b5cf6)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center',
+          fontSize: 22, flexShrink: 0,
+        }}>📋</div>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontWeight: 700, fontSize: 15, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {list.name}
+          </div>
+          {list.description && (
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {list.description}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Count pill */}
+      <div style={{
+        display: 'flex', alignItems: 'center', gap: 8,
+        padding: '8px 12px', borderRadius: 8, background: 'rgba(99,102,241,0.07)',
+      }}>
+        <span style={{ fontSize: 20, fontWeight: 800, color: 'var(--accent)' }}>
+          {list._count.recipients}
+        </span>
+        <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+          recipient{list._count.recipients !== 1 ? 's' : ''}
+        </span>
+      </div>
+
+      {/* Footer actions */}
+      <div style={{ display: 'flex', gap: 8, paddingTop: 4, borderTop: '1px solid var(--border)' }}>
+        <button className="btn btn-primary btn-sm" style={{ flex: 1 }} onClick={onSelect}>View / Add</button>
+        <button className="btn btn-ghost btn-sm" onClick={onRename}>✏ Rename</button>
+        <button className="btn btn-danger btn-sm" onClick={onDelete}>🗑</button>
+      </div>
+    </div>
+  )
+}
+
+// ── Main Page ──────────────────────────────────────────────────────────────────
+export default function RecipientListsPage() {
+  const { toast } = useToast()
+  const [lists, setLists] = useState<RecipientList[]>([])
+  const [loading, setLoading] = useState(true)
+  const [modal, setModal] = useState<'create' | null>(null)
+  const [renamingList, setRenamingList] = useState<RecipientList | null>(null)
+  const [selectedList, setSelectedList] = useState<RecipientList | null>(null)
+  const [search, setSearch] = useState('')
+
+  const fetchLists = useCallback(async () => {
+    const res = await fetch('/api/recipient-lists')
+    const data = await res.json()
+    setLists(Array.isArray(data) ? data : [])
+    setLoading(false)
+  }, [])
+
+  useEffect(() => { fetchLists() }, [fetchLists])
+
+  const deleteList = async (list: RecipientList) => {
+    if (!confirm(
+      `Delete list "${list.name}"? The ${list._count.recipients} recipient record(s) will be kept but unassigned from this list.`
+    )) return
+    const res = await fetch(`/api/recipient-lists/${list.id}`, { method: 'DELETE' })
+    if (!res.ok) { const err = await res.json(); toast(err.error || 'Delete failed', 'error'); return }
+    toast(`List "${list.name}" deleted`, 'success')
+    if (selectedList?.id === list.id) setSelectedList(null)
+    fetchLists()
+  }
+
+  const filtered = useMemo(() => {
+    if (!search) return lists
+    const q = search.toLowerCase()
+    return lists.filter(l =>
+      l.name.toLowerCase().includes(q) ||
+      (l.description || '').toLowerCase().includes(q)
+    )
+  }, [lists, search])
+
+  const totalRecipients = lists.reduce((sum, l) => sum + l._count.recipients, 0)
+
+  return (
+    <>
+      <div className="page-header">
+        <h1 className="page-title">Recipient Lists</h1>
+        <p className="page-subtitle">
+          Global recipient lists — reusable across all clients ·{' '}
+          {lists.length} list{lists.length !== 1 ? 's' : ''} · {totalRecipients} total recipients
+        </p>
+      </div>
+
+      <div className="page-body">
+        {/* Toolbar */}
+        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center', marginBottom: 20 }}>
+          <input
+            className="form-input"
+            style={{ maxWidth: 240, marginBottom: 0 }}
+            placeholder="Search lists…"
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+          />
+          <div style={{ flex: 1 }} />
+          <button className="btn btn-primary" onClick={() => setModal('create')}>+ New List</button>
+        </div>
+
+        {loading ? (
+          <div className="empty-state"><div className="spinner" /></div>
+        ) : filtered.length === 0 ? (
+          <div className="empty-state">
+            <p>{search ? 'No lists match your search.' : 'No recipient lists yet. Create your first list!'}</p>
+            {!search && (
+              <button className="btn btn-primary" style={{ marginTop: 16 }} onClick={() => setModal('create')}>
+                + New List
+              </button>
+            )}
+          </div>
+        ) : (
+          <div style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))',
+            gap: 16,
+          }}>
+            {filtered.map(list => (
+              <ListCard
+                key={list.id}
+                list={list}
+                onSelect={() => setSelectedList(list)}
+                onRename={() => setRenamingList(list)}
+                onDelete={() => deleteList(list)}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+
+      {modal === 'create' && (
+        <ListModal onClose={() => setModal(null)} onSave={fetchLists} />
+      )}
+      {renamingList && (
+        <ListModal existing={renamingList} onClose={() => setRenamingList(null)} onSave={fetchLists} />
+      )}
+      {selectedList && (
+        <ListDetailPanel
+          list={selectedList}
+          onClose={() => setSelectedList(null)}
+          onRefresh={fetchLists}
+        />
+      )}
+    </>
+  )
+}
+
