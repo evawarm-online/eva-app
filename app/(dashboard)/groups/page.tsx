@@ -3,6 +3,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react'
 import { useToast } from '@/components/ToastProvider'
 
 interface Client { id: string; name: string }
+interface InboxOption { id: string; email: string; clientId: string; connectionStatus: string }
 interface Group {
   id: string; name: string; clientId: string
   client: { name: string }
@@ -10,10 +11,13 @@ interface Group {
   inboxes?: { id: string; email: string; status: string; connectionStatus: string; isDemo: boolean }[]
 }
 
-function CreateGroupModal({ clients, onClose, onSave }: { clients: Client[]; onClose: () => void; onSave: () => void }) {
+function CreateGroupModal({ clients, inboxes, onClose, onSave }: { clients: Client[]; inboxes: InboxOption[]; onClose: () => void; onSave: () => void }) {
   const { toast } = useToast()
   const [form, setForm] = useState({ name: '', clientId: '' })
   const [saving, setSaving] = useState(false)
+  const [selectedInboxIds, setSelectedInboxIds] = useState<string[]>([])
+
+  const clientInboxes = inboxes.filter(i => i.clientId === form.clientId)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -26,7 +30,18 @@ function CreateGroupModal({ clients, onClose, onSave }: { clients: Client[]; onC
         body: JSON.stringify(form),
       })
       if (!res.ok) { const err = await res.json(); toast(err.error || 'Failed to create group', 'error'); return }
-      toast('Group created', 'success')
+      const group = await res.json()
+      // Assign selected inboxes to this group
+      if (selectedInboxIds.length > 0) {
+        await Promise.all(selectedInboxIds.map(inboxId =>
+          fetch(`/api/inboxes/${inboxId}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ groupId: group.id }),
+          })
+        ))
+      }
+      toast(`Group created${selectedInboxIds.length > 0 ? ` with ${selectedInboxIds.length} inbox${selectedInboxIds.length !== 1 ? 'es' : ''}` : ''}`, 'success')
       onSave()
       onClose()
     } catch { toast('Network error', 'error') }
@@ -44,7 +59,8 @@ function CreateGroupModal({ clients, onClose, onSave }: { clients: Client[]; onC
           <div className="modal-body">
             <div className="form-group">
               <label className="form-label">Client *</label>
-              <select className="form-select" required value={form.clientId} onChange={e => setForm({ ...form, clientId: e.target.value })}>
+              <select className="form-select" required value={form.clientId}
+                onChange={e => { setForm({ ...form, clientId: e.target.value }); setSelectedInboxIds([]) }}>
                 <option value="">Select client...</option>
                 {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>
@@ -59,9 +75,44 @@ function CreateGroupModal({ clients, onClose, onSave }: { clients: Client[]; onC
                 placeholder="e.g. Batch A, Wave 1, Group B..."
               />
             </div>
-            <div className="info-box">
-              After creating a group, go to <strong>Inboxes</strong> to assign sender inboxes to this group.
-            </div>
+            {form.clientId && (
+              <div className="form-group">
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+                  <label className="form-label" style={{ marginBottom: 0 }}>Assign Inboxes (optional)</label>
+                  {clientInboxes.length > 0 && (
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() =>
+                      setSelectedInboxIds(selectedInboxIds.length === clientInboxes.length ? [] : clientInboxes.map(i => i.id))}>
+                      {selectedInboxIds.length === clientInboxes.length ? 'Deselect All' : 'Select All'}
+                    </button>
+                  )}
+                </div>
+                {clientInboxes.length === 0 ? (
+                  <div className="info-box">No inboxes found for this client. Add inboxes first.</div>
+                ) : (
+                  <div style={{ maxHeight: 180, overflowY: 'auto', border: '1px solid var(--border)', borderRadius: 8 }}>
+                    {clientInboxes.map(ix => (
+                      <label key={ix.id} style={{
+                        display: 'flex', alignItems: 'center', gap: 10, padding: '9px 12px',
+                        borderBottom: '1px solid var(--border)', cursor: 'pointer',
+                        background: selectedInboxIds.includes(ix.id) ? 'rgba(99,102,241,0.05)' : 'transparent',
+                      }}>
+                        <input type="checkbox" checked={selectedInboxIds.includes(ix.id)}
+                          onChange={() => setSelectedInboxIds(prev =>
+                            prev.includes(ix.id) ? prev.filter(x => x !== ix.id) : [...prev, ix.id]
+                          )} />
+                        <span style={{ flex: 1, fontSize: 13, fontFamily: 'monospace' }}>{ix.email}</span>
+                        <span className={`badge badge-sm ${['connected','demo_connected'].includes(ix.connectionStatus) ? 'badge-success' : 'badge-muted'}`} style={{ fontSize: 10 }}>
+                          {ix.connectionStatus === 'demo_connected' ? 'Demo' : ix.connectionStatus}
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                )}
+                {selectedInboxIds.length > 0 && (
+                  <p className="text-muted" style={{ fontSize: 11, marginTop: 4 }}>{selectedInboxIds.length} inbox{selectedInboxIds.length !== 1 ? 'es' : ''} will be assigned to this group</p>
+                )}
+              </div>
+            )}
           </div>
           <div className="modal-footer">
             <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
@@ -224,6 +275,7 @@ export default function GroupsPage() {
   const { toast } = useToast()
   const [groups, setGroups] = useState<Group[]>([])
   const [clients, setClients] = useState<Client[]>([])
+  const [inboxes, setInboxes] = useState<InboxOption[]>([])
   const [loading, setLoading] = useState(true)
   const [showModal, setShowModal] = useState(false)
   const [filterClient, setFilterClient] = useState('')
@@ -232,12 +284,14 @@ export default function GroupsPage() {
   const [expandedClientGroups, setExpandedClientGroups] = useState<Set<string>>(new Set())
 
   const fetchAll = useCallback(async () => {
-    const [gr, cl] = await Promise.all([
+    const [gr, cl, ix] = await Promise.all([
       fetch('/api/groups?includeInboxes=true').then(r => r.json()),
       fetch('/api/clients').then(r => r.json()),
+      fetch('/api/inboxes').then(r => r.json()),
     ])
     setGroups(Array.isArray(gr) ? gr : [])
     setClients(Array.isArray(cl) ? cl : [])
+    setInboxes(Array.isArray(ix) ? ix : [])
     setLoading(false)
   }, [])
 
@@ -469,13 +523,13 @@ export default function GroupsPage() {
         )}
 
         <div className="info-box mt-4" style={{ marginTop: 16 }}>
-          <strong>How groups work:</strong> Create a group here, then go to <strong>Inboxes</strong> and assign sender inboxes to a group.
+          <strong>How groups work:</strong> Create a group and assign inboxes to it directly — or go to <strong>Inboxes</strong> to reassign later.
           When scheduling campaigns, you can target a specific group of inboxes.
         </div>
       </div>
 
       {showModal && (
-        <CreateGroupModal clients={clients} onClose={() => setShowModal(false)} onSave={fetchAll} />
+        <CreateGroupModal clients={clients} inboxes={inboxes} onClose={() => setShowModal(false)} onSave={fetchAll} />
       )}
     </>
   )

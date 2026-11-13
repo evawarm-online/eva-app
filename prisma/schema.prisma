@@ -45,6 +45,7 @@ model Inbox {
   lastChecked      DateTime?
   status           String    @default("active")
   isDemo           Boolean   @default(false)
+  signature        String?   @default("")
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
 

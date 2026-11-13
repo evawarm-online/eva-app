@@ -111,7 +111,28 @@ export default function SchedulePage() {
   const [recipientLists, setRecipientLists] = useState<RecipientList[]>([])
 
   // Rows
-  const [campaigns, setCampaigns] = useState<CampaignRow[]>([makeRow()])
+  const [campaigns, setCampaigns] = useState<CampaignRow[]>(() => {
+    // Loaded from localStorage on first render (client-only)
+    if (typeof window === 'undefined') return [makeRow()]
+    try {
+      const saved = localStorage.getItem('schedule_campaigns')
+      if (!saved) return [makeRow()]
+      const parsed: CampaignRow[] = JSON.parse(saved)
+      if (!Array.isArray(parsed) || parsed.length === 0) return [makeRow()]
+      // Reset any 'scheduling' status to 'draft' in case of interrupted saves
+      const restored = parsed.map(r => r.rowStatus === 'scheduling' ? { ...r, rowStatus: 'draft' as const } : r)
+      // Sync ID counters to avoid collisions with restored IDs
+      restored.forEach(r => {
+        const rn = parseInt(r.id.replace('r-', ''), 10)
+        if (!isNaN(rn) && rn >= _rc) _rc = rn + 1
+        r.slots.forEach(s => {
+          const sn = parseInt(s._localId.replace('s-', ''), 10)
+          if (!isNaN(sn) && sn >= _sc) _sc = sn + 1
+        })
+      })
+      return restored
+    } catch { return [makeRow()] }
+  })
 
   // Global timezone (applied when opening a fresh slots modal)
   const [globalTz, setGlobalTz] = useState('Asia/Kolkata')
@@ -122,6 +143,7 @@ export default function SchedulePage() {
   const [listGroupFilter, setListGroupFilter] = useState<Record<string, string>>({}) // rowId → group label filter
 
   const [submitting, setSubmitting] = useState(false)
+  const [previewRowId, setPreviewRowId] = useState<string | null>(null)
 
   // Fetch
   const fetchData = useCallback(async () => {
@@ -139,6 +161,14 @@ export default function SchedulePage() {
     setRecipientLists(Array.isArray(rl) ? rl : [])
   }, [])
   useEffect(() => { fetchData() }, [fetchData])
+
+  // Persist campaigns to localStorage on every change
+  useEffect(() => {
+    try {
+      // Only save draft/error rows; scheduled rows are in the DB
+      localStorage.setItem('schedule_campaigns', JSON.stringify(campaigns))
+    } catch { /* storage full or SSR */ }
+  }, [campaigns])
 
   // Row helpers
   const updateRow = (id: string, patch: Partial<CampaignRow>) =>
@@ -232,6 +262,47 @@ export default function SchedulePage() {
     toast('Scheduling complete!', 'success')
   }
 
+  const scheduleSingle = async (rowId: string) => {
+    const row = campaigns.find(r => r.id === rowId)
+    if (!row || !isReady(row) || row.rowStatus === 'scheduled') return
+    setPreviewRowId(null)
+    setSubmitting(true)
+    setCampaigns(prev => prev.map(r => r.id === rowId ? { ...r, rowStatus: 'scheduling' } : r))
+    const clientName = clients.find(c => c.id === row.clientId)?.name ?? 'Client'
+    const groupName  = groups.find(g => g.id === row.groupId)?.name ?? 'Group'
+    const today = new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
+    const planName = row.planName.trim() || `${clientName} — ${groupName} — ${today}`
+    try {
+      const res = await fetch('/api/schedule/plan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          planName,
+          clientId: row.clientId, groupId: row.groupId,
+          inboxIds: row.inboxIds, recipientListIds: row.listIds,
+          messageSetId: row.messageSetId,
+          timezone: row.timezone || globalTz,
+          sendMode: 'broadcast',
+          slots: row.slots.map(s => ({
+            scheduledDate: s.scheduledDate, startTime: s.startTime,
+            emailCount: s.emailCount, intervalMinutes: s.intervalMinutes,
+            messageSetId: s.messageSetId,
+          })),
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        setCampaigns(prev => prev.map(r => r.id === rowId ? { ...r, rowStatus: 'error', error: data.error || 'Failed' } : r))
+      } else {
+        setCampaigns(prev => prev.map(r => r.id === rowId ? { ...r, rowStatus: 'scheduled', scheduledCount: data.created, slotsCreated: data.slotsCreated } : r))
+        toast('Campaign scheduled!', 'success')
+      }
+    } catch {
+      setCampaigns(prev => prev.map(r => r.id === rowId ? { ...r, rowStatus: 'error', error: 'Network error' } : r))
+    }
+    setSubmitting(false)
+  }
+
   // ── Derived for modals ────────────────────────────────────────────────────
   const modalRow     = modal ? (campaigns.find(r => r.id === modal.rowId) ?? null) : null
   const modalInboxes = modalRow ? inboxes.filter(i => i.clientId === modalRow.clientId && (!modalRow.groupId || i.groupId === modalRow.groupId)) : []
@@ -253,6 +324,10 @@ export default function SchedulePage() {
           <select className="form-select" style={{ fontSize: 12 }} value={globalTz} onChange={e => setGlobalTz(e.target.value)}>
             {TIMEZONES.map(tz => <option key={tz.value} value={tz.value}>{tz.label}</option>)}
           </select>
+          <button className="btn btn-ghost" style={{ fontSize: 12, color: 'var(--text-muted)' }}
+            onClick={() => { if (confirm('Clear all draft rows?')) { localStorage.removeItem('schedule_campaigns'); setCampaigns([makeRow()]) } }}>
+            Clear Drafts
+          </button>
           <button className="btn btn-secondary" onClick={addRow}>+ Add Row</button>
           <button className="btn btn-primary" disabled={readyCount === 0 || submitting} onClick={scheduleAll}>
             {submitting ? <><span className="spinner" /> Scheduling...</> : `🚀 Schedule All (${readyCount})`}
@@ -407,7 +482,13 @@ export default function SchedulePage() {
                           <span style={{ fontSize: 11, color: '#ef4444' }} title={row.error}>⚠ Error</span>
                         )}
                         {!done && (
-                          <div style={{ display: 'flex', gap: 2, justifyContent: 'center' }}>
+                          <div style={{ display: 'flex', gap: 2, justifyContent: 'center', flexWrap: 'wrap' }}>
+                            {isReady(row) && (
+                              <button onClick={() => setPreviewRowId(row.id)} title="Preview & Schedule"
+                                style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#6366f1', fontSize: 14, padding: '3px 6px', borderRadius: 4, lineHeight: 1 }}>
+                                👁
+                              </button>
+                            )}
                             <button onClick={() => duplicateRow(row.id)} title="Duplicate row"
                               style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', fontSize: 15, padding: '3px 6px', borderRadius: 4, lineHeight: 1 }}>
                               ⧉
@@ -675,6 +756,131 @@ export default function SchedulePage() {
           </div>
         </div>
       )}
+
+      {/* ── Preview / Confirm Schedule Modal ── */}
+      {previewRowId && (() => {
+        const pr = campaigns.find(r => r.id === previewRowId)
+        if (!pr) return null
+        const pClient  = clients.find(c => c.id === pr.clientId)
+        const pGroup   = groups.find(g => g.id === pr.groupId)
+        const pInboxes = inboxes.filter(i => pr.inboxIds.includes(i.id))
+        const pLists   = recipientLists.filter(l => pr.listIds.includes(l.id))
+        const totalRec = pLists.reduce((s, l) => s + l._count.recipients, 0)
+        const validSlots = pr.slots.filter(s => s.scheduledDate && s.startTime)
+        const totalEmails = validSlots.reduce((s, slot) => s + slot.emailCount, 0)
+
+        // Estimate finish: last slot start + (emailCount × intervalMinutes) mins
+        const lastSlot = validSlots.length > 0 ? validSlots.reduce((a, b) =>
+          new Date(`${a.scheduledDate}T${a.startTime}`).getTime() > new Date(`${b.scheduledDate}T${b.startTime}`).getTime() ? a : b
+        ) : null
+        const finishTime = lastSlot ? new Date(
+          new Date(`${lastSlot.scheduledDate}T${lastSlot.startTime}`).getTime() +
+          lastSlot.emailCount * (lastSlot.intervalMinutes || 1) * 60000
+        ) : null
+
+        const clientName = pClient?.name ?? 'Client'
+        const groupName  = pGroup?.name ?? 'Group'
+        const today = new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
+        const planName = pr.planName.trim() || `${clientName} — ${groupName} — ${today}`
+
+        return (
+          <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.65)', zIndex: 1100,
+            display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20, backdropFilter: 'blur(3px)' }}
+            onClick={() => setPreviewRowId(null)}>
+            <div style={{ background: '#ffffff', borderRadius: 16, padding: 28, width: '100%', maxWidth: 520,
+              maxHeight: '88vh', overflowY: 'auto', boxShadow: '0 20px 60px rgba(0,0,0,0.3)',
+              border: '1px solid rgba(0,0,0,0.08)' }}
+              onClick={e => e.stopPropagation()}>
+
+              <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 20 }}>
+                <div>
+                  <h3 style={{ fontWeight: 700, fontSize: 17, color: '#1a1a2e', marginBottom: 2 }}>📋 Campaign Preview</h3>
+                  <p style={{ fontSize: 12, color: '#6b7280' }}>{planName}</p>
+                </div>
+                <button onClick={() => setPreviewRowId(null)}
+                  style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 20, color: '#9ca3af', lineHeight: 1, flexShrink: 0 }}>✕</button>
+              </div>
+
+              {/* Summary grid */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 18 }}>
+                {[
+                  { label: 'Client',          value: pClient?.name || '—' },
+                  { label: 'Sender Group',     value: pGroup?.name || '—' },
+                  { label: 'Sender Inboxes',   value: `${pInboxes.length}` },
+                  { label: 'Recipients (est.)',  value: `${pLists.length} list${pLists.length !== 1 ? 's' : ''} · ~${totalRec}` },
+                  { label: 'Schedule Slots',   value: `${validSlots.length}` },
+                  { label: 'Total Emails',     value: `${totalEmails}` },
+                ].map(item => (
+                  <div key={item.label} style={{ background: '#f9fafb', border: '1px solid #e5e7eb', borderRadius: 8, padding: '10px 14px' }}>
+                    <div style={{ fontSize: 10, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 3 }}>{item.label}</div>
+                    <div style={{ fontSize: 14, fontWeight: 700, color: '#111827' }}>{item.value}</div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Sender inboxes */}
+              {pInboxes.length > 0 && (
+                <div style={{ marginBottom: 14 }}>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 6 }}>Sender Inboxes</div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                    {pInboxes.map(ix => (
+                      <span key={ix.id} style={{ fontSize: 11, fontFamily: 'monospace', background: 'rgba(99,102,241,0.08)', border: '1px solid rgba(99,102,241,0.2)', borderRadius: 4, padding: '2px 8px', color: '#4338ca' }}>{ix.email}</span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Slots table */}
+              {validSlots.length > 0 && (
+                <div style={{ marginBottom: 14 }}>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 6 }}>Schedule Slots</div>
+                  <div style={{ border: '1px solid #e5e7eb', borderRadius: 8, overflow: 'hidden' }}>
+                    <table style={{ width: '100%', fontSize: 12, borderCollapse: 'collapse' }}>
+                      <thead>
+                        <tr style={{ background: '#f3f4f6' }}>
+                          {['Date', 'Start', 'Emails', 'Interval'].map(h => (
+                            <th key={h} style={{ padding: '6px 10px', textAlign: 'left', fontWeight: 600, color: '#374151', fontSize: 11 }}>{h}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {validSlots.map((s, i) => (
+                          <tr key={s._localId} style={{ borderTop: '1px solid #e5e7eb', background: i % 2 === 0 ? '#fff' : '#f9fafb' }}>
+                            <td style={{ padding: '6px 10px' }}>{s.scheduledDate}</td>
+                            <td style={{ padding: '6px 10px' }}>{s.startTime}</td>
+                            <td style={{ padding: '6px 10px', fontWeight: 600 }}>{s.emailCount}</td>
+                            <td style={{ padding: '6px 10px', color: '#6b7280' }}>{s.intervalMinutes}min</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {/* Estimated finish */}
+              {finishTime && (
+                <div style={{ marginBottom: 18, padding: '10px 14px', borderRadius: 8, background: 'rgba(16,185,129,0.07)', border: '1px solid rgba(16,185,129,0.25)' }}>
+                  <span style={{ fontSize: 13, fontWeight: 600, color: '#065f46' }}>⏱ Estimated finish: </span>
+                  <span style={{ fontSize: 13, color: '#065f46' }}>
+                    {finishTime.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}{' '}
+                    at {finishTime.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
+                    {' '}({pr.timezone || globalTz})
+                  </span>
+                </div>
+              )}
+
+              <div style={{ display: 'flex', gap: 10 }}>
+                <button className="btn btn-secondary" style={{ flex: 1 }} onClick={() => setPreviewRowId(null)}>Cancel</button>
+                <button className="btn btn-primary" style={{ flex: 2, fontWeight: 700 }} disabled={submitting}
+                  onClick={() => scheduleSingle(previewRowId)}>
+                  {submitting ? <><span className="spinner" /> Scheduling...</> : '🚀 Confirm & Schedule'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )
+      })()}
 
       {/* Add multiple dates modal */}
       {multiDateRowId && (() => {

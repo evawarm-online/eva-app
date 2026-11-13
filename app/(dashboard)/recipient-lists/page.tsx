@@ -90,15 +90,44 @@ function AddRecipientsModal({ list, onClose, onSave }: {
 }) {
   const { toast } = useToast()
   const [raw, setRaw] = useState('')
-  const [format, setFormat] = useState<'email' | 'csv'>('email')
+  const [format, setFormat] = useState<'email' | 'manual' | 'csv'>('email')
   const [saving, setSaving] = useState(false)
+  const [csvEntries, setCsvEntries] = useState<{ email: string; name: string }[]>([])
+  const [csvError, setCsvError] = useState('')
 
   const parsed = useMemo(() => {
+    if (format === 'csv') return csvEntries
     return raw.split('\n').map(l => l.trim()).filter(Boolean).map(line => {
       const parts = line.split(',').map(p => p.trim())
+      if (format === 'email') return { email: parts[0] || '', name: '' }
       return { email: parts[0] || '', name: parts[1] || '' }
     })
-  }, [raw])
+  }, [raw, format, csvEntries])
+
+  const handleCsvFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setCsvError('')
+    setCsvEntries([])
+    const file = e.target.files?.[0]
+    if (!file) return
+    const reader = new FileReader()
+    reader.onload = (evt) => {
+      const text = evt.target?.result as string
+      const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean)
+      if (lines.length < 2) { setCsvError('CSV must have a header row and at least one data row'); return }
+      const headers = lines[0].split(',').map(h => h.trim().replace(/^"|"$/g, '').toLowerCase())
+      const emailCol = headers.findIndex(h => h === 'emails' || h === 'email')
+      const nameCol  = headers.findIndex(h => h === 'first name' || h === 'firstname' || h === 'first_name' || h === 'name')
+      if (emailCol === -1) { setCsvError('CSV must have an "Emails" column'); return }
+      const entries = lines.slice(1).map(line => {
+        const cols = line.split(',').map(c => c.trim().replace(/^"|"$/g, ''))
+        return { email: cols[emailCol] || '', name: nameCol >= 0 ? (cols[nameCol] || '') : '' }
+      }).filter(e => e.email.includes('@'))
+      if (entries.length === 0) { setCsvError('No valid email rows found in CSV'); return }
+      setCsvEntries(entries)
+      toast(`Parsed ${entries.length} rows from CSV`, 'success')
+    }
+    reader.readAsText(file)
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -134,23 +163,60 @@ function AddRecipientsModal({ list, onClose, onSave }: {
               <div style={{ display: 'flex', gap: 8 }}>
                 <button type="button" className={`btn btn-sm ${format === 'email' ? 'btn-primary' : 'btn-secondary'}`}
                   onClick={() => setFormat('email')}>Email only</button>
+                <button type="button" className={`btn btn-sm ${format === 'manual' ? 'btn-primary' : 'btn-secondary'}`}
+                  onClick={() => setFormat('manual')}>Email, Name</button>
                 <button type="button" className={`btn btn-sm ${format === 'csv' ? 'btn-primary' : 'btn-secondary'}`}
-                  onClick={() => setFormat('csv')}>Email, Name (CSV)</button>
+                  onClick={() => setFormat('csv')}>📂 Upload CSV</button>
               </div>
             </div>
-            <div className="form-group">
-              <label className="form-label">
-                {format === 'csv' ? 'One entry per line: email, name' : 'Email Addresses (one per line) *'}
-              </label>
-              <textarea className="form-textarea" required rows={8} value={raw}
-                onChange={e => setRaw(e.target.value)}
-                placeholder={format === 'csv'
-                  ? 'john@example.com, John Smith\njane@example.com, Jane Doe'
-                  : 'john@example.com\njane@example.com'} />
-              <p className="text-muted text-sm mt-2">
-                {parsed.length} entr{parsed.length !== 1 ? 'ies' : 'y'} entered
-              </p>
-            </div>
+
+            {format === 'csv' ? (
+              <div className="form-group">
+                <label className="form-label">CSV File (columns: <code>First Name</code>, <code>Emails</code>)</label>
+                <input type="file" accept=".csv,text/csv" onChange={handleCsvFile}
+                  style={{ fontSize: 13, padding: '8px 0' }} />
+                {csvError && <p style={{ color: '#ef4444', fontSize: 12, marginTop: 6 }}>⚠ {csvError}</p>}
+                {csvEntries.length > 0 && (
+                  <div style={{ marginTop: 10, maxHeight: 160, overflowY: 'auto', border: '1px solid var(--border)', borderRadius: 6 }}>
+                    <table style={{ width: '100%', fontSize: 12, borderCollapse: 'collapse' }}>
+                      <thead>
+                        <tr style={{ background: 'var(--surface)', borderBottom: '1px solid var(--border)' }}>
+                          <th style={{ padding: '5px 10px', textAlign: 'left' }}>Email</th>
+                          <th style={{ padding: '5px 10px', textAlign: 'left' }}>First Name</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {csvEntries.slice(0, 20).map((e, i) => (
+                          <tr key={i} style={{ borderBottom: '1px solid var(--border)' }}>
+                            <td style={{ padding: '4px 10px' }}>{e.email}</td>
+                            <td style={{ padding: '4px 10px', color: 'var(--text-muted)' }}>{e.name || '—'}</td>
+                          </tr>
+                        ))}
+                        {csvEntries.length > 20 && (
+                          <tr><td colSpan={2} style={{ padding: '4px 10px', color: 'var(--text-muted)' }}>...and {csvEntries.length - 20} more</td></tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+                <p className="text-muted text-sm mt-2">{csvEntries.length} row{csvEntries.length !== 1 ? 's' : ''} parsed from CSV</p>
+              </div>
+            ) : (
+              <div className="form-group">
+                <label className="form-label">
+                  {format === 'manual' ? 'One entry per line: email, name' : 'Email Addresses (one per line) *'}
+                </label>
+                <textarea className="form-textarea" required rows={8} value={raw}
+                  onChange={e => setRaw(e.target.value)}
+                  placeholder={format === 'manual'
+                    ? 'john@example.com, John Smith\njane@example.com, Jane Doe'
+                    : 'john@example.com\njane@example.com'} />
+                <p className="text-muted text-sm mt-2">
+                  {parsed.length} entr{parsed.length !== 1 ? 'ies' : 'y'} entered
+                </p>
+              </div>
+            )}
+
             <div style={{
               background: 'rgba(59,130,246,0.08)', border: '1px solid rgba(59,130,246,0.2)',
               borderRadius: 8, padding: '10px 14px', fontSize: 12, color: 'var(--color-muted)',
@@ -160,7 +226,7 @@ function AddRecipientsModal({ list, onClose, onSave }: {
           </div>
           <div className="modal-footer">
             <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
-            <button type="submit" className="btn btn-primary" disabled={saving}>
+            <button type="submit" className="btn btn-primary" disabled={saving || parsed.length === 0}>
               {saving ? 'Adding...' : `Add ${parsed.length || ''} Recipient${parsed.length !== 1 ? 's' : ''}`}
             </button>
           </div>

@@ -6,7 +6,7 @@ import { Suspense } from 'react'
 
 interface Client { id: string; name: string }
 interface Group { id: string; name: string; clientId: string; client: { name: string }; _count: { inboxes: number } }
-interface Inbox { id: string; email: string; clientId: string; groupId?: string; provider: string; connectionStatus: string; status: string; isDemo: boolean; lastChecked?: string; oauthTokenJson?: string | null; group?: { name: string } }
+interface Inbox { id: string; email: string; clientId: string; groupId?: string; provider: string; connectionStatus: string; status: string; isDemo: boolean; lastChecked?: string; oauthTokenJson?: string | null; group?: { name: string }; signature?: string }
 
 // ── Bulk Import Modal ─────────────────────────────────────────────────────────
 function BulkImportModal({ clients, groups, onClose, onSave }: {
@@ -146,8 +146,10 @@ function InboxModal({ inbox, clients, groups, onClose, onSave }: {
     groupId: inbox?.groupId || '',
     provider: inbox?.provider || 'demo',
     isDemo: inbox?.isDemo ?? true,
+    signature: inbox?.signature || '',
   })
   const [saving, setSaving] = useState(false)
+  const [sigPreview, setSigPreview] = useState(false)
   const filteredGroups = groups.filter(g => g.clientId === form.clientId)
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -223,6 +225,27 @@ function InboxModal({ inbox, clients, groups, onClose, onSave }: {
                 🔐 After saving, you&apos;ll be redirected to Google to authorize this inbox instantly.
               </div>
             )}
+            <div className="form-group" style={{ marginTop: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+                <label className="form-label" style={{ marginBottom: 0 }}>Email Signature (HTML)</label>
+                <button type="button" onClick={() => setSigPreview(p => !p)}
+                  style={{ fontSize: 11, background: 'none', border: '1px solid var(--border)', borderRadius: 4, padding: '2px 8px', cursor: 'pointer', color: 'var(--text-muted)' }}>
+                  {sigPreview ? 'Edit' : 'Preview'}
+                </button>
+              </div>
+              {sigPreview ? (
+                <div style={{ border: '1px solid var(--border)', borderRadius: 6, padding: '10px 14px', minHeight: 72, background: 'var(--surface)', fontSize: 13, lineHeight: 1.6 }}
+                  dangerouslySetInnerHTML={{ __html: form.signature || '<span style="color:#9ca3af">No signature set</span>' }} />
+              ) : (
+                <textarea className="form-textarea" rows={4} value={form.signature}
+                  onChange={e => setForm({ ...form, signature: e.target.value })}
+                  placeholder={`ASHISH\nCo-founder, Cube | <a href="https://linkedin.com/in/ashish">LinkedIn</a>`}
+                  style={{ fontFamily: 'monospace', fontSize: 12, resize: 'vertical' }} />
+              )}
+              <p className="text-muted" style={{ fontSize: 11, marginTop: 4 }}>
+                💡 HTML supported. LinkedIn: <code style={{ fontSize: 10 }}>&lt;a href=&quot;https://linkedin.com/in/you&quot;&gt;LinkedIn&lt;/a&gt;</code>
+              </p>
+            </div>
           </div>
           <div className="modal-footer">
             <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>

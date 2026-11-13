@@ -1,0 +1,1 @@
+ALTER TABLE "Inbox" ADD COLUMN "signature" TEXT NOT NULL DEFAULT '';
