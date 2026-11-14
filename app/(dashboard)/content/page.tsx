@@ -147,8 +147,13 @@ export default function ContentPage() {
   }
 
   const deleteSet = async (set: MessageSet) => {
-    if (!confirm(`Delete "${set.name}"?`)) return
-    await fetch(`/api/message-sets/${set.id}`, { method: 'DELETE' })
+    if (!confirm(`Delete "${set.name}"?\n\nThis will also remove any historical scheduled emails that used this template.`)) return
+    const res = await fetch(`/api/message-sets/${set.id}`, { method: 'DELETE' })
+    if (!res.ok) {
+      const err = await res.json()
+      toast(err.error || 'Delete failed', 'error')
+      return
+    }
     toast('Message set deleted', 'success')
     fetchSets()
   }
