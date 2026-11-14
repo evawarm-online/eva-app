@@ -144,6 +144,7 @@ export default function SchedulePage() {
 
   const [submitting, setSubmitting] = useState(false)
   const [previewRowId, setPreviewRowId] = useState<string | null>(null)
+  const [infoRowId, setInfoRowId] = useState<string | null>(null)
 
   // Fetch
   const fetchData = useCallback(async () => {
@@ -481,24 +482,30 @@ export default function SchedulePage() {
                         {row.rowStatus === 'error' && (
                           <span style={{ fontSize: 11, color: '#ef4444' }} title={row.error}>⚠ Error</span>
                         )}
-                        {!done && (
-                          <div style={{ display: 'flex', gap: 2, justifyContent: 'center', flexWrap: 'wrap' }}>
-                            {isReady(row) && (
-                              <button onClick={() => setPreviewRowId(row.id)} title="Preview & Schedule"
-                                style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#6366f1', fontSize: 14, padding: '3px 6px', borderRadius: 4, lineHeight: 1 }}>
-                                👁
+                        <div style={{ display: 'flex', gap: 2, justifyContent: 'center', flexWrap: 'wrap', marginTop: done ? 4 : 0 }}>
+                          <button onClick={() => setInfoRowId(row.id)} title="Campaign Info"
+                            style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#6366f1', fontSize: 15, padding: '3px 6px', borderRadius: 4, lineHeight: 1 }}>
+                            ℹ
+                          </button>
+                          {!done && (
+                            <>
+                              {isReady(row) && (
+                                <button onClick={() => setPreviewRowId(row.id)} title="Preview & Schedule"
+                                  style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#6366f1', fontSize: 14, padding: '3px 6px', borderRadius: 4, lineHeight: 1 }}>
+                                  👁
+                                </button>
+                              )}
+                              <button onClick={() => duplicateRow(row.id)} title="Duplicate row"
+                                style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', fontSize: 15, padding: '3px 6px', borderRadius: 4, lineHeight: 1 }}>
+                                ⧉
                               </button>
-                            )}
-                            <button onClick={() => duplicateRow(row.id)} title="Duplicate row"
-                              style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', fontSize: 15, padding: '3px 6px', borderRadius: 4, lineHeight: 1 }}>
-                              ⧉
-                            </button>
-                            <button onClick={() => deleteRow(row.id)} title="Delete row"
-                              style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', fontSize: 15, padding: '3px 6px', borderRadius: 4, lineHeight: 1 }}>
-                              ✕
-                            </button>
-                          </div>
-                        )}
+                              <button onClick={() => deleteRow(row.id)} title="Delete row"
+                                style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', fontSize: 15, padding: '3px 6px', borderRadius: 4, lineHeight: 1 }}>
+                                ✕
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   )
@@ -877,6 +884,109 @@ export default function SchedulePage() {
                   {submitting ? <><span className="spinner" /> Scheduling...</> : '🚀 Confirm & Schedule'}
                 </button>
               </div>
+            </div>
+          </div>
+        )
+      })()}
+
+      {/* Campaign Info Modal */}
+      {infoRowId && (() => {
+        const ir = campaigns.find(r => r.id === infoRowId)
+        if (!ir) return null
+        const iClient = clients.find(c => c.id === ir.clientId)
+        const iGroup = groups.find(g => g.id === ir.groupId)
+        const iInboxes = inboxes.filter(i => ir.inboxIds.includes(i.id))
+        const iLists = recipientLists.filter(l => ir.listIds.includes(l.id))
+        const totalRec = iLists.reduce((s, l) => s + l._count.recipients, 0)
+        const validSlots = ir.slots.filter(s => s.scheduledDate && s.startTime)
+        const totalEmails = validSlots.reduce((s, slot) => s + slot.emailCount, 0)
+        const firstSlot = validSlots.length > 0 ? validSlots.reduce((a, b) =>
+          new Date(`${a.scheduledDate}T${a.startTime}`).getTime() < new Date(`${b.scheduledDate}T${b.startTime}`).getTime() ? a : b) : null
+        const lastSlot = validSlots.length > 0 ? validSlots.reduce((a, b) =>
+          new Date(`${a.scheduledDate}T${a.startTime}`).getTime() > new Date(`${b.scheduledDate}T${b.startTime}`).getTime() ? a : b) : null
+        const startTime = firstSlot ? new Date(`${firstSlot.scheduledDate}T${firstSlot.startTime}`) : null
+        const endTime = lastSlot ? new Date(new Date(`${lastSlot.scheduledDate}T${lastSlot.startTime}`).getTime() + lastSlot.emailCount * (lastSlot.intervalMinutes || 1) * 60000) : null
+        const today = new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
+        const planName = ir.planName.trim() || `${iClient?.name ?? 'Client'} — ${iGroup?.name ?? 'Group'} — ${today}`
+        return (
+          <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.65)', zIndex: 1100, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20, backdropFilter: 'blur(3px)' }}
+            onClick={() => setInfoRowId(null)}>
+            <div style={{ background: '#ffffff', borderRadius: 16, padding: 28, width: '100%', maxWidth: 520, maxHeight: '88vh', overflowY: 'auto', boxShadow: '0 20px 60px rgba(0,0,0,0.3)' }}
+              onClick={e => e.stopPropagation()}>
+              <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 20 }}>
+                <div>
+                  <h3 style={{ fontWeight: 700, fontSize: 17, color: '#1a1a2e', marginBottom: 2 }}>📊 Campaign Info</h3>
+                  <p style={{ fontSize: 12, color: '#6b7280' }}>{planName}</p>
+                </div>
+                <button onClick={() => setInfoRowId(null)} style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 20, color: '#9ca3af' }}>✕</button>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 18 }}>
+                {[
+                  { label: 'Client', value: iClient?.name || '—' },
+                  { label: 'Sender Group', value: iGroup?.name || '—' },
+                  { label: 'Sender Inboxes', value: `${iInboxes.length}` },
+                  { label: 'Recipient Lists', value: `${iLists.length} · ~${totalRec} emails` },
+                  { label: 'Total Slots', value: `${validSlots.length}` },
+                  { label: 'Total Emails', value: `${totalEmails}` },
+                ].map(item => (
+                  <div key={item.label} style={{ background: '#f9fafb', border: '1px solid #e5e7eb', borderRadius: 8, padding: '10px 14px' }}>
+                    <div style={{ fontSize: 10, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 3 }}>{item.label}</div>
+                    <div style={{ fontSize: 14, fontWeight: 700, color: '#111827' }}>{item.value}</div>
+                  </div>
+                ))}
+              </div>
+              {iInboxes.length > 0 && (
+                <div style={{ marginBottom: 14 }}>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 6 }}>Sender Inboxes</div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                    {iInboxes.map(ix => (
+                      <span key={ix.id} style={{ fontSize: 11, fontFamily: 'monospace', background: 'rgba(99,102,241,0.08)', border: '1px solid rgba(99,102,241,0.2)', borderRadius: 4, padding: '2px 8px', color: '#4338ca' }}>{ix.email}</span>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {validSlots.length > 0 && (
+                <div style={{ marginBottom: 14 }}>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 6 }}>Schedule Slots</div>
+                  <div style={{ border: '1px solid #e5e7eb', borderRadius: 8, overflow: 'hidden' }}>
+                    <table style={{ width: '100%', fontSize: 12, borderCollapse: 'collapse' }}>
+                      <thead><tr style={{ background: '#f3f4f6' }}>
+                        {['Date', 'Start', 'Emails', 'Interval'].map(h => <th key={h} style={{ padding: '6px 10px', textAlign: 'left', fontWeight: 600, color: '#374151', fontSize: 11 }}>{h}</th>)}
+                      </tr></thead>
+                      <tbody>
+                        {validSlots.map((s, i) => (
+                          <tr key={s._localId} style={{ borderTop: '1px solid #e5e7eb', background: i % 2 === 0 ? '#fff' : '#f9fafb' }}>
+                            <td style={{ padding: '6px 10px' }}>{s.scheduledDate}</td>
+                            <td style={{ padding: '6px 10px' }}>{s.startTime}</td>
+                            <td style={{ padding: '6px 10px', fontWeight: 600 }}>{s.emailCount}</td>
+                            <td style={{ padding: '6px 10px', color: '#6b7280' }}>{s.intervalMinutes}min</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+              {startTime && endTime && (
+                <div style={{ padding: '10px 14px', borderRadius: 8, background: 'rgba(16,185,129,0.07)', border: '1px solid rgba(16,185,129,0.25)', marginBottom: 18 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                    <div>
+                      <div style={{ fontSize: 10, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', marginBottom: 3 }}>Campaign Starts</div>
+                      <div style={{ fontSize: 13, fontWeight: 700, color: '#065f46' }}>
+                        {startTime.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })} at {startTime.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
+                      </div>
+                    </div>
+                    <div>
+                      <div style={{ fontSize: 10, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', marginBottom: 3 }}>Estimated End</div>
+                      <div style={{ fontSize: 13, fontWeight: 700, color: '#065f46' }}>
+                        {endTime.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })} at {endTime.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
+                      </div>
+                    </div>
+                  </div>
+                  <div style={{ fontSize: 11, color: '#6b7280', marginTop: 6 }}>Timezone: {ir.timezone || globalTz}</div>
+                </div>
+              )}
+              <button className="btn btn-secondary" style={{ width: '100%' }} onClick={() => setInfoRowId(null)}>Close</button>
             </div>
           </div>
         )

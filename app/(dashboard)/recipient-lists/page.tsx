@@ -247,6 +247,7 @@ function ListDetailPanel({ list, onClose, onRefresh }: {
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
   const [showAdd, setShowAdd] = useState(false)
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
 
   const fetchRecipients = useCallback(async () => {
     setLoading(true)
@@ -285,6 +286,38 @@ function ListDetailPanel({ list, onClose, onRefresh }: {
     onRefresh()
   }
 
+  const toggleSelect = (id: string) => {
+    setSelectedIds(prev => {
+      const s = new Set(prev)
+      s.has(id) ? s.delete(id) : s.add(id)
+      return s
+    })
+  }
+
+  const bulkRemove = async () => {
+    if (!confirm(`Remove ${selectedIds.size} recipient(s) from this list? They stay in the system.`)) return
+    await Promise.all([...selectedIds].map(id =>
+      fetch(`/api/recipients/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ recipientListId: null }),
+      })
+    ))
+    toast(`Removed ${selectedIds.size} from list`, 'success')
+    setSelectedIds(new Set())
+    fetchRecipients()
+    onRefresh()
+  }
+
+  const bulkDelete = async () => {
+    if (!confirm(`Permanently delete ${selectedIds.size} recipient(s)? This cannot be undone.`)) return
+    await Promise.all([...selectedIds].map(id => fetch(`/api/recipients/${id}`, { method: 'DELETE' })))
+    toast(`Deleted ${selectedIds.size} recipient(s)`, 'success')
+    setSelectedIds(new Set())
+    fetchRecipients()
+    onRefresh()
+  }
+
   return (
     <div style={{
       position: 'fixed', inset: 0, zIndex: 100,
@@ -317,6 +350,34 @@ function ListDetailPanel({ list, onClose, onRefresh }: {
             placeholder="Search email or name…" value={search} onChange={e => setSearch(e.target.value)} />
         </div>
 
+        {/* Bulk action bar */}
+        {selectedIds.size > 0 && (
+          <div style={{ padding: '8px 24px', background: 'rgba(99,102,241,0.08)', borderBottom: '1px solid var(--border)', display: 'flex', gap: 8, alignItems: 'center' }}>
+            <span style={{ fontSize: 12, flex: 1, fontWeight: 600, color: 'var(--accent)' }}>{selectedIds.size} selected</span>
+            <button className="btn btn-ghost btn-sm" style={{ fontSize: 11 }} onClick={bulkRemove} title="Remove from list (kept in system)">Remove from List</button>
+            <button className="btn btn-danger btn-sm" style={{ fontSize: 11 }} onClick={bulkDelete} title="Permanently delete recipients">Delete Permanently</button>
+            <button className="btn btn-ghost btn-sm" style={{ fontSize: 11 }} onClick={() => setSelectedIds(new Set())}>✕ Clear</button>
+          </div>
+        )}
+
+        {/* Select-all strip */}
+        {!loading && filtered.length > 0 && (
+          <div style={{ padding: '6px 24px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 10, fontSize: 11, color: 'var(--text-muted)' }}>
+            <input type="checkbox"
+              checked={filtered.length > 0 && filtered.every(r => selectedIds.has(r.id))}
+              onChange={() => {
+                if (filtered.every(r => selectedIds.has(r.id))) {
+                  setSelectedIds(new Set())
+                } else {
+                  setSelectedIds(new Set(filtered.map(r => r.id)))
+                }
+              }}
+              style={{ cursor: 'pointer' }}
+            />
+            <span>Select all visible · <em>Remove</em> = keep in system · <em>Delete</em> = permanent</span>
+          </div>
+        )}
+
         {/* Recipient list */}
         <div style={{ flex: 1, overflowY: 'auto', padding: '8px 0' }}>
           {loading ? (
@@ -334,7 +395,10 @@ function ListDetailPanel({ list, onClose, onRefresh }: {
             <div key={r.id} style={{
               display: 'flex', alignItems: 'center', gap: 10,
               padding: '10px 24px', borderBottom: '1px solid var(--border)',
+              background: selectedIds.has(r.id) ? 'rgba(99,102,241,0.04)' : 'transparent',
             }}>
+              <input type="checkbox" checked={selectedIds.has(r.id)} onChange={() => toggleSelect(r.id)}
+                style={{ cursor: 'pointer', flexShrink: 0 }} />
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontFamily: 'monospace', fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   {r.email}
@@ -345,9 +409,9 @@ function ListDetailPanel({ list, onClose, onRefresh }: {
                 {r.status}
               </span>
               <button className="btn btn-ghost btn-sm" style={{ fontSize: 11, color: 'var(--text-muted)' }}
-                onClick={() => removeFromList(r.id, r.email)}>Remove</button>
+                onClick={() => removeFromList(r.id, r.email)} title="Remove from list (stays in system)">Remove</button>
               <button className="btn btn-danger btn-sm" style={{ fontSize: 11 }}
-                onClick={() => deleteRecipient(r.id, r.email)}>Delete</button>
+                onClick={() => deleteRecipient(r.id, r.email)} title="Permanently delete this recipient">Delete</button>
             </div>
           ))}
         </div>

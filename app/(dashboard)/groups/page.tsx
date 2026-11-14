@@ -16,8 +16,12 @@ function CreateGroupModal({ clients, inboxes, onClose, onSave }: { clients: Clie
   const [form, setForm] = useState({ name: '', clientId: '' })
   const [saving, setSaving] = useState(false)
   const [selectedInboxIds, setSelectedInboxIds] = useState<string[]>([])
+  const [inboxSearch, setInboxSearch] = useState('')
 
   const clientInboxes = inboxes.filter(i => i.clientId === form.clientId)
+  const filteredClientInboxes = inboxSearch
+    ? clientInboxes.filter(i => i.email.toLowerCase().includes(inboxSearch.toLowerCase()))
+    : clientInboxes
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -60,7 +64,7 @@ function CreateGroupModal({ clients, inboxes, onClose, onSave }: { clients: Clie
             <div className="form-group">
               <label className="form-label">Client *</label>
               <select className="form-select" required value={form.clientId}
-                onChange={e => { setForm({ ...form, clientId: e.target.value }); setSelectedInboxIds([]) }}>
+                onChange={e => { setForm({ ...form, clientId: e.target.value }); setSelectedInboxIds([]); setInboxSearch('') }}>
                 <option value="">Select client...</option>
                 {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>
@@ -81,16 +85,27 @@ function CreateGroupModal({ clients, inboxes, onClose, onSave }: { clients: Clie
                   <label className="form-label" style={{ marginBottom: 0 }}>Assign Inboxes (optional)</label>
                   {clientInboxes.length > 0 && (
                     <button type="button" className="btn btn-ghost btn-sm" onClick={() =>
-                      setSelectedInboxIds(selectedInboxIds.length === clientInboxes.length ? [] : clientInboxes.map(i => i.id))}>
-                      {selectedInboxIds.length === clientInboxes.length ? 'Deselect All' : 'Select All'}
+                      setSelectedInboxIds(selectedInboxIds.length === filteredClientInboxes.length ? [] : filteredClientInboxes.map(i => i.id))}>
+                      {selectedInboxIds.length === filteredClientInboxes.length ? 'Deselect All' : 'Select All'}
                     </button>
                   )}
                 </div>
                 {clientInboxes.length === 0 ? (
                   <div className="info-box">No inboxes found for this client. Add inboxes first.</div>
                 ) : (
-                  <div style={{ maxHeight: 180, overflowY: 'auto', border: '1px solid var(--border)', borderRadius: 8 }}>
-                    {clientInboxes.map(ix => (
+                  <div style={{ maxHeight: 220, overflowY: 'auto', border: '1px solid var(--border)', borderRadius: 8 }}>
+                    <div style={{ padding: '8px 10px', borderBottom: '1px solid var(--border)', position: 'sticky', top: 0, background: 'var(--bg-card, #fff)', zIndex: 1 }}>
+                      <input
+                        className="form-input"
+                        style={{ marginBottom: 0, fontSize: 12, padding: '5px 10px' }}
+                        placeholder="Search inboxes..."
+                        value={inboxSearch}
+                        onChange={e => setInboxSearch(e.target.value)}
+                      />
+                    </div>
+                    {filteredClientInboxes.length === 0 ? (
+                      <div style={{ padding: '12px 16px', fontSize: 12, color: 'var(--text-muted)' }}>No inboxes match your search.</div>
+                    ) : filteredClientInboxes.map(ix => (
                       <label key={ix.id} style={{
                         display: 'flex', alignItems: 'center', gap: 10, padding: '9px 12px',
                         borderBottom: '1px solid var(--border)', cursor: 'pointer',

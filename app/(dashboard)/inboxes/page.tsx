@@ -9,21 +9,17 @@ interface Group { id: string; name: string; clientId: string; client: { name: st
 interface Inbox { id: string; email: string; clientId: string; groupId?: string; provider: string; connectionStatus: string; status: string; isDemo: boolean; lastChecked?: string; oauthTokenJson?: string | null; group?: { name: string }; signature?: string }
 
 // ── Bulk Import Modal ─────────────────────────────────────────────────────────
-function BulkImportModal({ clients, groups, onClose, onSave }: {
+function BulkImportModal({ clients, onClose, onSave }: {
   clients: Client[]
-  groups: Group[]
   onClose: () => void
   onSave: () => void
 }) {
   const { toast } = useToast()
   const [clientId, setClientId] = useState('')
-  const [groupId, setGroupId] = useState('')
   const [provider, setProvider] = useState('demo')
   const [rawEmails, setRawEmails] = useState('')
   const [saving, setSaving] = useState(false)
   const [result, setResult] = useState<{ created: number; skipped: number; errors: string[] } | null>(null)
-
-  const filteredGroups = groups.filter(g => g.clientId === clientId)
 
   const parsedEmails = rawEmails
     .split(/[\n,]+/)
@@ -38,7 +34,6 @@ function BulkImportModal({ clients, groups, onClose, onSave }: {
     try {
       const inboxes = parsedEmails.map(email => ({
         email, clientId,
-        groupId: groupId || undefined,
         provider,
         isDemo: provider === 'demo',
       }))
@@ -64,21 +59,12 @@ function BulkImportModal({ clients, groups, onClose, onSave }: {
           <button className="btn btn-ghost" onClick={onClose}>✕</button>
         </div>
         <div className="modal-body">
-          <div className="two-col" style={{ marginBottom: 16 }}>
-            <div className="form-group">
-              <label className="form-label">Client *</label>
-              <select className="form-select" value={clientId} onChange={e => { setClientId(e.target.value); setGroupId('') }}>
-                <option value="">Select client...</option>
-                {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </select>
-            </div>
-            <div className="form-group">
-              <label className="form-label">Group (optional)</label>
-              <select className="form-select" value={groupId} onChange={e => setGroupId(e.target.value)} disabled={!clientId}>
-                <option value="">No group</option>
-                {filteredGroups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
-              </select>
-            </div>
+          <div className="form-group" style={{ marginBottom: 16 }}>
+            <label className="form-label">Client *</label>
+            <select className="form-select" value={clientId} onChange={e => setClientId(e.target.value)}>
+              <option value="">Select client...</option>
+              {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
           </div>
           <div className="form-group" style={{ marginBottom: 16 }}>
             <label className="form-label">Provider</label>
@@ -86,6 +72,9 @@ function BulkImportModal({ clients, groups, onClose, onSave }: {
               <option value="demo">Demo (no real emails)</option>
               <option value="gmail">Gmail OAuth (each must be connected after)</option>
             </select>
+          </div>
+          <div className="info-box" style={{ marginBottom: 16 }}>
+            💡 Groups are assigned from the <strong>Groups</strong> tab after import.
           </div>
           <div className="form-group">
             <label className="form-label">
@@ -132,10 +121,9 @@ function BulkImportModal({ clients, groups, onClose, onSave }: {
   )
 }
 
-function InboxModal({ inbox, clients, groups, onClose, onSave }: {
+function InboxModal({ inbox, clients, onClose, onSave }: {
   inbox: Partial<Inbox> | null
   clients: Client[]
-  groups: Group[]
   onClose: () => void
   onSave: () => void
 }) {
@@ -143,14 +131,12 @@ function InboxModal({ inbox, clients, groups, onClose, onSave }: {
   const [form, setForm] = useState({
     email: inbox?.email || '',
     clientId: inbox?.clientId || '',
-    groupId: inbox?.groupId || '',
     provider: inbox?.provider || 'demo',
     isDemo: inbox?.isDemo ?? true,
     signature: inbox?.signature || '',
   })
   const [saving, setSaving] = useState(false)
   const [sigPreview, setSigPreview] = useState(false)
-  const filteredGroups = groups.filter(g => g.clientId === form.clientId)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -159,7 +145,7 @@ function InboxModal({ inbox, clients, groups, onClose, onSave }: {
       const res = await fetch(inbox?.id ? `/api/inboxes/${inbox.id}` : '/api/inboxes', {
         method: inbox?.id ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...form, groupId: form.groupId || null }),
+        body: JSON.stringify({ ...form }),
       })
       if (!res.ok) { const err = await res.json(); toast(err.error || 'Save failed', 'error'); return }
       if (!inbox?.id && form.provider === 'gmail') {
@@ -187,21 +173,15 @@ function InboxModal({ inbox, clients, groups, onClose, onSave }: {
               <label className="form-label">Email Address *</label>
               <input className="form-input" required type="email" value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} placeholder="sender@gmail.com" disabled={!!inbox?.id} />
             </div>
-            <div className="two-col">
-              <div className="form-group">
-                <label className="form-label">Client *</label>
-                <select className="form-select" required value={form.clientId} onChange={e => setForm({ ...form, clientId: e.target.value, groupId: '' })}>
-                  <option value="">Select client...</option>
-                  {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-                </select>
-              </div>
-              <div className="form-group">
-                <label className="form-label">Group</label>
-                <select className="form-select" value={form.groupId} onChange={e => setForm({ ...form, groupId: e.target.value })}>
-                  <option value="">No group</option>
-                  {filteredGroups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
-                </select>
-              </div>
+            <div className="form-group">
+              <label className="form-label">Client *</label>
+              <select className="form-select" required value={form.clientId} onChange={e => setForm({ ...form, clientId: e.target.value })}>
+                <option value="">Select client...</option>
+                {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </div>
+            <div className="info-box" style={{ marginBottom: 8 }}>
+              💡 Groups are assigned from the <strong>Groups</strong> tab after adding an inbox.
             </div>
             <div className="two-col">
               <div className="form-group">
@@ -793,10 +773,10 @@ function InboxesContent() {
       </div>
 
       {modal !== false && (
-        <InboxModal inbox={modal} clients={clients} groups={groups} onClose={() => setModal(false)} onSave={fetchAll} />
+        <InboxModal inbox={modal} clients={clients} onClose={() => setModal(false)} onSave={fetchAll} />
       )}
       {showBulkModal && (
-        <BulkImportModal clients={clients} groups={groups} onClose={() => setShowBulkModal(false)} onSave={fetchAll} />
+        <BulkImportModal clients={clients} onClose={() => setShowBulkModal(false)} onSave={fetchAll} />
       )}
     </>
   )
