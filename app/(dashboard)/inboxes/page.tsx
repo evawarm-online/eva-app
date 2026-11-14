@@ -350,7 +350,7 @@ function InboxBoxCard({ ix, clients, onEdit, onDemoConnect, onDisconnect, onDele
         {ix.connectionStatus === 'disconnected' && ix.provider === 'gmail' && (
           <a href={`/api/auth/gmail?inboxId=${ix.id}`} className="btn btn-sm"
             style={{ background: '#f97316', color: '#fff', border: 'none', fontSize: 11 }}>
-            {ix.oauthTokenJson === null && ix.lastChecked ? '⚠ Reconnect' : '🔗 Connect Gmail'}
+            {ix.oauthTokenJson ? '⚠ Reconnect Gmail' : '🔗 Connect Gmail'}
           </a>
         )}
         {ix.connectionStatus === 'connected' && ix.provider === 'gmail' && (
@@ -376,6 +376,8 @@ function InboxesContent() {
   const [filterGroup, setFilterGroup] = useState('')
   const [viewMode, setViewMode] = useState<'list' | 'group' | 'client'>('list')
   const [expandedSections, setExpandedSections] = useState<Set<string>>(new Set())
+  const [verifying, setVerifying] = useState(false)
+  const [verifyResult, setVerifyResult] = useState<{ checked: number; connected: number; disconnected: number; details: { email: string; status: string; reason?: string }[] } | null>(null)
 
   useEffect(() => {
     const success = searchParams.get('success')
@@ -429,6 +431,26 @@ function InboxesContent() {
     if (!res.ok) { toast(data.error || 'Delete failed', 'error'); return }
     toast(data.deletedEmails > 0 ? `Inbox deleted (${data.deletedEmails} record(s) removed)` : 'Inbox deleted', 'success')
     fetchAll()
+  }
+
+  const verifyConnections = async () => {
+    setVerifying(true)
+    setVerifyResult(null)
+    try {
+      const res = await fetch('/api/inboxes/verify', { method: 'POST' })
+      const data = await res.json()
+      if (!res.ok) { toast(data.error || 'Verify failed', 'error'); return }
+      setVerifyResult(data)
+      if (data.disconnected > 0) {
+        toast(`⚠ ${data.disconnected} inbox${data.disconnected !== 1 ? 'es' : ''} need reconnecting`, 'error')
+      } else if (data.checked === 0) {
+        toast('No Gmail inboxes to check', 'info' as 'success')
+      } else {
+        toast(`✅ All ${data.connected} Gmail inbox${data.connected !== 1 ? 'es' : ''} are connected`, 'success')
+      }
+      await fetchAll()
+    } catch { toast('Network error during verify', 'error') }
+    finally { setVerifying(false) }
   }
 
   const filterableGroups = filterClient ? groups.filter(g => g.clientId === filterClient) : groups
@@ -525,10 +547,52 @@ function InboxesContent() {
           </div>
 
           <div className="flex gap-2">
+            <button className="btn btn-secondary" onClick={verifyConnections} disabled={verifying}
+              title="Check all Gmail inboxes for expired/revoked tokens and mark them disconnected">
+              {verifying ? <><span className="spinner" /> Verifying...</> : '🔍 Verify Connections'}
+            </button>
             <button className="btn btn-secondary" onClick={() => setShowBulkModal(true)}>📋 Bulk Import</button>
             <button className="btn btn-primary" onClick={() => setModal({})}>+ Add Inbox</button>
           </div>
         </div>
+
+        {/* Verify result banner */}
+        {verifyResult && (
+          <div style={{
+            marginBottom: 16, padding: '12px 16px', borderRadius: 8, fontSize: 13,
+            display: 'flex', gap: 16, alignItems: 'flex-start', flexWrap: 'wrap',
+            background: verifyResult.disconnected > 0 ? 'rgba(239,68,68,0.06)' : 'rgba(16,185,129,0.06)',
+            border: `1px solid ${verifyResult.disconnected > 0 ? 'rgba(239,68,68,0.25)' : 'rgba(16,185,129,0.25)'}`,
+          }}>
+            <div style={{ flex: 1 }}>
+              <div style={{ fontWeight: 700, marginBottom: 4, color: verifyResult.disconnected > 0 ? '#dc2626' : '#065f46' }}>
+                {verifyResult.disconnected > 0
+                  ? `⚠ ${verifyResult.disconnected} inbox${verifyResult.disconnected !== 1 ? 'es' : ''} need reconnecting`
+                  : `✅ All ${verifyResult.connected} Gmail inbox${verifyResult.connected !== 1 ? 'es' : ''} verified OK`}
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {verifyResult.details.map(d => (
+                  <span key={d.email} style={{
+                    fontSize: 11, padding: '2px 10px', borderRadius: 20, fontFamily: 'monospace',
+                    background: d.status === 'disconnected' ? 'rgba(239,68,68,0.1)' : 'rgba(16,185,129,0.1)',
+                    border: `1px solid ${d.status === 'disconnected' ? 'rgba(239,68,68,0.3)' : 'rgba(16,185,129,0.3)'}`,
+                    color: d.status === 'disconnected' ? '#dc2626' : '#065f46',
+                  }} title={d.reason}>
+                    {d.status === 'disconnected' ? '🔴' : '🟢'} {d.email}
+                    {d.reason && <span style={{ opacity: 0.7 }}> — {d.reason}</span>}
+                  </span>
+                ))}
+              </div>
+              {verifyResult.disconnected > 0 && (
+                <div style={{ marginTop: 6, fontSize: 12, color: '#6b7280' }}>
+                  Click the <strong>🔗 Reconnect Gmail</strong> button on each red inbox below to re-authorize.
+                </div>
+              )}
+            </div>
+            <button onClick={() => setVerifyResult(null)}
+              style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 18, color: '#9ca3af', lineHeight: 1 }}>✕</button>
+          </div>
+        )}
 
         {loading ? <div className="empty-state"><div className="spinner" /></div> : (
           <>
@@ -574,7 +638,7 @@ function InboxesContent() {
                               {ix.connectionStatus === 'disconnected' && ix.provider === 'gmail' && (
                                 <a href={`/api/auth/gmail?inboxId=${ix.id}`} className="btn btn-sm"
                                   style={{ background: '#f97316', color: '#fff', border: 'none' }}>
-                                  {ix.oauthTokenJson === null && ix.lastChecked ? '⚠ Reconnect Gmail' : '🔗 Connect Gmail'}
+                                  {ix.oauthTokenJson ? '⚠ Reconnect Gmail' : '🔗 Connect Gmail'}
                                 </a>
                               )}
                               {ix.connectionStatus === 'connected' && ix.provider === 'gmail' && (
