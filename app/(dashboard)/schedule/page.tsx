@@ -1108,7 +1108,7 @@ export default function SchedulePage() {
         const planName = dr.planName.trim() || (dClient2 + ' -- ' + dGroup2 + ' -- ' + today)
         const msgSet = messageSets.find(m => m.id === dr.messageSetId)
         return (
-          <div style={{ marginTop: 24, border: '2px solid rgba(99,102,241,0.25)', borderRadius: 16, background: '#fff', overflow: 'hidden', boxShadow: '0 4px 24px rgba(0,0,0,0.08)' }}>
+          <div style={{ marginTop: 24, border: '2px solid rgba(99,102,241,0.25)', borderRadius: 16, background: '#fff', boxShadow: '0 4px 24px rgba(0,0,0,0.08)' }}>
             <div style={{ padding: '20px 28px', background: 'linear-gradient(135deg,rgba(99,102,241,0.08) 0%,rgba(79,70,229,0.04) 100%)', borderBottom: '1px solid rgba(99,102,241,0.15)', display: 'flex', alignItems: 'center', gap: 16 }}>
               <button onClick={() => setDetailRowId(null)} style={{ background: 'rgba(99,102,241,0.1)', border: '1px solid rgba(99,102,241,0.25)', borderRadius: 8, padding: '6px 14px', fontSize: 13, fontWeight: 600, cursor: 'pointer', color: '#4338ca', flexShrink: 0 }}>
                 &larr; Back
@@ -1127,7 +1127,7 @@ export default function SchedulePage() {
                 <span style={{ fontSize: 13, fontWeight: 700, color: '#10b981', background: 'rgba(16,185,129,0.1)', border: '1px solid rgba(16,185,129,0.3)', borderRadius: 8, padding: '8px 16px' }}>Scheduled &mdash; {dr.scheduledCount} emails</span>
               )}
             </div>
-            <div style={{ padding: '24px 28px', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 24 }}>
+            <div style={{ padding: '24px 28px', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 24, alignItems: 'start' }}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
                 <div>
                   <div style={{ fontSize: 11, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 10 }}>Campaign Summary</div>
