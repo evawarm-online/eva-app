@@ -444,22 +444,8 @@ export default function SchedulePage() {
   }, [campaigns])
 
   // Row helpers
-  const updateRow = (id: string, patch: Partial<CampaignRow>) => {
-    setCampaigns(prev => prev.map(r => {
-      if (r.id !== id) return r
-      const updated = { ...r, ...patch }
-      // Auto-calculate emailCount when listIds or inboxIds change
-      const listsChanged = patch.listIds !== undefined
-      const inboxesChanged = patch.inboxIds !== undefined
-      if ((listsChanged || inboxesChanged) && updated.slots.length > 0) {
-        const totalRec = recipientLists.filter(l => updated.listIds.includes(l.id)).reduce((s, l) => s + l._count.recipients, 0)
-        const inboxCount = updated.inboxIds.length || 1
-        const suggested = totalRec > 0 ? Math.ceil(totalRec / inboxCount) : updated.slots[0].emailCount
-        updated.slots = updated.slots.map(s => ({ ...s, emailCount: suggested }))
-      }
-      return updated
-    }))
-  }
+  const updateRow = (id: string, patch: Partial<CampaignRow>) =>
+    setCampaigns(prev => prev.map(r => r.id === id ? { ...r, ...patch } : r))
 
   const addRow = () => setCampaigns(prev => [...prev, { ...makeRow(), timezone: globalTz }])
 
@@ -1054,7 +1040,7 @@ export default function SchedulePage() {
                         messageSets={messageSets}
                         defaultMessageSetId={modalRow.messageSetId}
                         timezone={modalRow.timezone || globalTz}
-                        suggestion={{ count: suggestedCount, totalRec, inboxCount }}
+                        suggestion={{ inboxCount }}
                         onUpdate={changes =>
                           updateRow(modalRow.id, { slots: modalRow.slots.map(s => s._localId === slot._localId ? { ...s, ...changes, _errors: undefined } : s) })
                         }
@@ -1223,14 +1209,18 @@ export default function SchedulePage() {
         const iGroup = groups.find(g => g.id === ir.groupId)
         const iInboxes = inboxes.filter(i => ir.inboxIds.includes(i.id))
         const iLists = recipientLists.filter(l => ir.listIds.includes(l.id))
-        const totalRec = iLists.reduce((s, l) => s + l._count.recipients, 0)
         const validSlots = ir.slots.filter(s => s.scheduledDate && s.startTime)
-        const totalEmails = validSlots.reduce((s, slot) => s + slot.emailCount, 0)
+        const inboxCount = iInboxes.length || 1
+        // Warmup math: each inbox sends emailCount recipients per slot
+        const emailsPerSlot = validSlots.length > 0 ? validSlots[0].emailCount : 0
+        const perDay = emailsPerSlot * inboxCount
+        const grandTotal = validSlots.reduce((s, slot) => s + slot.emailCount * inboxCount, 0)
         const firstSlot = validSlots.length > 0 ? validSlots.reduce((a, b) =>
           new Date(`${a.scheduledDate}T${a.startTime}`).getTime() < new Date(`${b.scheduledDate}T${b.startTime}`).getTime() ? a : b) : null
         const lastSlot = validSlots.length > 0 ? validSlots.reduce((a, b) =>
           new Date(`${a.scheduledDate}T${a.startTime}`).getTime() > new Date(`${b.scheduledDate}T${b.startTime}`).getTime() ? a : b) : null
         const startTime = firstSlot ? new Date(`${firstSlot.scheduledDate}T${firstSlot.startTime}`) : null
+        // End time = last slot start + emailsPerSlot × interval (inboxes run in parallel)
         const endTime = lastSlot ? new Date(new Date(`${lastSlot.scheduledDate}T${lastSlot.startTime}`).getTime() + lastSlot.emailCount * (lastSlot.intervalMinutes || 1) * 60000) : null
         const today = new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
         const planName = ir.planName.trim() || `${iClient?.name ?? 'Client'} — ${iGroup?.name ?? 'Group'} — ${today}`
@@ -1250,10 +1240,12 @@ export default function SchedulePage() {
                 {[
                   { label: 'Client', value: iClient?.name || '—' },
                   { label: 'Sender Group', value: iGroup?.name || '—' },
-                  { label: 'Sender Inboxes', value: `${iInboxes.length}` },
-                  { label: 'Recipient Lists', value: `${iLists.length} · ~${totalRec} emails` },
-                  { label: 'Total Slots', value: `${validSlots.length}` },
-                  { label: 'Total Emails', value: `${totalEmails}` },
+                  { label: 'Sender Inboxes', value: `${inboxCount}` },
+                  { label: 'Recipient Lists', value: `${iLists.length}` },
+                  { label: 'Emails/Day', value: `${inboxCount} × ${emailsPerSlot} = ${perDay}` },
+                  { label: 'Days (Slots)', value: `${validSlots.length}` },
+                  { label: 'Grand Total', value: `${grandTotal.toLocaleString()} emails` },
+                  { label: 'Per Inbox/Day', value: `${emailsPerSlot} recipients` },
                 ].map(item => (
                   <div key={item.label} style={{ background: '#f9fafb', border: '1px solid #e5e7eb', borderRadius: 8, padding: '10px 14px' }}>
                     <div style={{ fontSize: 10, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 3 }}>{item.label}</div>
@@ -1277,7 +1269,7 @@ export default function SchedulePage() {
                   <div style={{ border: '1px solid #e5e7eb', borderRadius: 8, overflow: 'hidden' }}>
                     <table style={{ width: '100%', fontSize: 12, borderCollapse: 'collapse' }}>
                       <thead><tr style={{ background: '#f3f4f6' }}>
-                        {['Date', 'Start', 'Emails', 'Interval'].map(h => <th key={h} style={{ padding: '6px 10px', textAlign: 'left', fontWeight: 600, color: '#374151', fontSize: 11 }}>{h}</th>)}
+                        {['Date', 'Start', 'Per Inbox', 'Total/Day', 'Interval', 'Est. End'].map(h => <th key={h} style={{ padding: '6px 10px', textAlign: 'left', fontWeight: 600, color: '#374151', fontSize: 11 }}>{h}</th>)}
                       </tr></thead>
                       <tbody>
                         {validSlots.map((s, i) => (
@@ -1285,7 +1277,9 @@ export default function SchedulePage() {
                             <td style={{ padding: '6px 10px' }}>{s.scheduledDate}</td>
                             <td style={{ padding: '6px 10px' }}>{s.startTime}</td>
                             <td style={{ padding: '6px 10px', fontWeight: 600 }}>{s.emailCount}</td>
+                            <td style={{ padding: '6px 10px', fontWeight: 700, color: '#6366f1' }}>{s.emailCount * inboxCount}</td>
                             <td style={{ padding: '6px 10px', color: '#6b7280' }}>{s.intervalMinutes}min</td>
+                            <td style={{ padding: '6px 10px', color: '#374151' }}>{(() => { const end = new Date(`${s.scheduledDate}T${s.startTime}`); end.setMinutes(end.getMinutes() + s.emailCount * (s.intervalMinutes || 1)); return end.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) })()}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -1293,6 +1287,12 @@ export default function SchedulePage() {
                   </div>
                 </div>
               )}
+              {/* Grand total summary box */}
+              <div style={{ padding: '12px 16px', borderRadius: 8, background: 'rgba(99,102,241,0.07)', border: '1px solid rgba(99,102,241,0.2)', marginBottom: 14, textAlign: 'center' }}>
+                <div style={{ fontSize: 11, color: '#6b7280', textTransform: 'uppercase', fontWeight: 700, marginBottom: 4 }}>Grand Total</div>
+                <div style={{ fontSize: 22, fontWeight: 800, color: '#4338ca' }}>{grandTotal.toLocaleString()} emails</div>
+                <div style={{ fontSize: 11, color: '#6b7280', marginTop: 2 }}>{inboxCount} inbox{inboxCount !== 1 ? 'es' : ''} × {emailsPerSlot} recipients × {validSlots.length} day{validSlots.length !== 1 ? 's' : ''}</div>
+              </div>
               {startTime && endTime && (
                 <div style={{ padding: '10px 14px', borderRadius: 8, background: 'rgba(16,185,129,0.07)', border: '1px solid rgba(16,185,129,0.25)', marginBottom: 18 }}>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>

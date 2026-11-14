@@ -10,7 +10,7 @@ interface Props {
   messageSets: MessageSet[]
   defaultMessageSetId: string
   timezone: string
-  suggestion?: { count: number; totalRec: number; inboxCount: number }
+  suggestion?: { inboxCount: number }
   onUpdate: (changes: Partial<SlotConfig>) => void
   onDuplicate: () => void
   onDelete: () => void
@@ -117,9 +117,9 @@ export default function ScheduleSlotCard({ slot, index, messageSets, defaultMess
               />
               {suggestion && (
                 <p className="text-muted text-sm" style={{ marginTop: 4, fontSize: 11 }}>
-                  {suggestion.totalRec > 0
-                    ? <>📊 ~{suggestion.count}/inbox · {suggestion.totalRec} recipients ÷ {suggestion.inboxCount} inbox{suggestion.inboxCount !== 1 ? 'es' : ''}</>
-                    : '⚠ No recipient lists selected yet'}
+                  {suggestion.inboxCount > 0
+                    ? <>{suggestion.inboxCount} inbox{suggestion.inboxCount !== 1 ? 'es' : ''} × {slot.emailCount} = <strong>{suggestion.inboxCount * slot.emailCount}</strong>/day</>
+                    : '⚠ Select senders to see daily total'}
                 </p>
               )}
             </div>
