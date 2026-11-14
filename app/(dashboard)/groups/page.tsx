@@ -139,11 +139,127 @@ function CreateGroupModal({ clients, inboxes, onClose, onSave }: { clients: Clie
   )
 }
 
+// ── Edit Group Modal ────────────────────────────────────────────────────────────
+function EditGroupModal({ group, inboxes, onClose, onSave }: { group: Group; inboxes: InboxOption[]; onClose: () => void; onSave: () => void }) {
+  const { toast } = useToast()
+  const [name, setName] = useState(group.name)
+  const [saving, setSaving] = useState(false)
+  const [inboxSearch, setInboxSearch] = useState('')
+  const [selectedInboxIds, setSelectedInboxIds] = useState<string[]>(
+    inboxes.filter(i => i.clientId === group.clientId && (group.inboxes || []).some(gi => gi.id === i.id)).map(i => i.id)
+  )
+
+  const clientInboxes = inboxes.filter(i => i.clientId === group.clientId)
+  const filteredClientInboxes = inboxSearch
+    ? clientInboxes.filter(i => i.email.toLowerCase().includes(inboxSearch.toLowerCase()))
+    : clientInboxes
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!name.trim()) { toast('Group name is required', 'error'); return }
+    setSaving(true)
+    try {
+      // 1. Update group name
+      const res = await fetch(`/api/groups/${group.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: name.trim() }),
+      })
+      if (!res.ok) { const err = await res.json(); toast(err.error || 'Save failed', 'error'); return }
+
+      // 2. Remove inboxes that were deselected (set groupId = null)
+      const prevIds = (group.inboxes || []).map(i => i.id)
+      const toRemove = prevIds.filter(id => !selectedInboxIds.includes(id))
+      const toAdd = selectedInboxIds.filter(id => !prevIds.includes(id))
+
+      await Promise.all([
+        ...toRemove.map(id => fetch(`/api/inboxes/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ groupId: null }) })),
+        ...toAdd.map(id => fetch(`/api/inboxes/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ groupId: group.id }) })),
+      ])
+
+      toast('Group updated', 'success')
+      onSave()
+      onClose()
+    } catch { toast('Network error', 'error') }
+    finally { setSaving(false) }
+  }
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal" onClick={e => e.stopPropagation()}>
+        <div className="modal-header">
+          <h2 className="modal-title">✏️ Edit Group</h2>
+          <button className="btn btn-ghost" onClick={onClose}>✕</button>
+        </div>
+        <form onSubmit={handleSubmit}>
+          <div className="modal-body">
+            <div className="form-group">
+              <label className="form-label">Client</label>
+              <div className="form-input" style={{ background: 'var(--surface)', color: 'var(--text-muted)', cursor: 'not-allowed' }}>{group.client.name}</div>
+            </div>
+            <div className="form-group">
+              <label className="form-label">Group Name *</label>
+              <input className="form-input" required value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Batch A, Wave 1..." />
+            </div>
+            <div className="form-group">
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+                <label className="form-label" style={{ marginBottom: 0 }}>Assigned Inboxes</label>
+                {clientInboxes.length > 0 && (
+                  <button type="button" className="btn btn-ghost btn-sm"
+                    onClick={() => setSelectedInboxIds(selectedInboxIds.length === filteredClientInboxes.length ? [] : filteredClientInboxes.map(i => i.id))}>
+                    {selectedInboxIds.length === filteredClientInboxes.length ? 'Deselect All' : 'Select All'}
+                  </button>
+                )}
+              </div>
+              {clientInboxes.length === 0 ? (
+                <div className="info-box">No inboxes found for this client.</div>
+              ) : (
+                <div style={{ maxHeight: 240, overflowY: 'auto', border: '1px solid var(--border)', borderRadius: 8 }}>
+                  <div style={{ padding: '8px 10px', borderBottom: '1px solid var(--border)', position: 'sticky', top: 0, background: 'var(--bg-card, #fff)', zIndex: 1 }}>
+                    <input className="form-input" style={{ marginBottom: 0, fontSize: 12, padding: '5px 10px' }}
+                      placeholder="Search inboxes..." value={inboxSearch} onChange={e => setInboxSearch(e.target.value)} />
+                  </div>
+                  {filteredClientInboxes.length === 0 ? (
+                    <div style={{ padding: '12px 16px', fontSize: 12, color: 'var(--text-muted)' }}>No inboxes match.</div>
+                  ) : filteredClientInboxes.map(ix => (
+                    <label key={ix.id} style={{
+                      display: 'flex', alignItems: 'center', gap: 10, padding: '9px 12px',
+                      borderBottom: '1px solid var(--border)', cursor: 'pointer',
+                      background: selectedInboxIds.includes(ix.id) ? 'rgba(99,102,241,0.05)' : 'transparent',
+                    }}>
+                      <input type="checkbox" checked={selectedInboxIds.includes(ix.id)}
+                        onChange={() => setSelectedInboxIds(prev =>
+                          prev.includes(ix.id) ? prev.filter(x => x !== ix.id) : [...prev, ix.id]
+                        )} />
+                      <span style={{ flex: 1, fontSize: 13, fontFamily: 'monospace' }}>{ix.email}</span>
+                      <span className={`badge badge-sm ${['connected','demo_connected'].includes(ix.connectionStatus) ? 'badge-success' : 'badge-muted'}`} style={{ fontSize: 10 }}>
+                        {ix.connectionStatus === 'demo_connected' ? 'Demo' : ix.connectionStatus}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              )}
+              {selectedInboxIds.length > 0 && (
+                <p className="text-muted" style={{ fontSize: 11, marginTop: 4 }}>{selectedInboxIds.length} inbox{selectedInboxIds.length !== 1 ? 'es' : ''} assigned</p>
+              )}
+            </div>
+          </div>
+          <div className="modal-footer">
+            <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
+            <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving...' : 'Save Changes'}</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  )
+}
+
 // ── Group Box Card ─────────────────────────────────────────────────────────────
-function GroupBoxCard({ g, expanded, onToggleExpand, onDelete }: {
+function GroupBoxCard({ g, expanded, onToggleExpand, onEdit, onDelete }: {
   g: Group
   expanded: boolean
   onToggleExpand: () => void
+  onEdit: () => void
   onDelete: () => void
 }) {
   const inboxCount = g._count.inboxes
@@ -267,6 +383,7 @@ function GroupBoxCard({ g, expanded, onToggleExpand, onDelete }: {
             </div>
           )}
           <div style={{ padding: '10px 20px 14px', display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+            <button className="btn btn-secondary btn-sm" onClick={e => { e.stopPropagation(); onEdit() }}>✏ Edit</button>
             <button className="btn btn-danger btn-sm" onClick={onDelete}>Delete Group</button>
           </div>
         </div>
@@ -277,8 +394,9 @@ function GroupBoxCard({ g, expanded, onToggleExpand, onDelete }: {
         <div style={{
           padding: '10px 20px',
           borderTop: '1px solid var(--color-border, var(--border))',
-          display: 'flex', justifyContent: 'flex-end',
+          display: 'flex', justifyContent: 'flex-end', gap: 8,
         }}>
+          <button className="btn btn-secondary btn-sm" onClick={e => { e.stopPropagation(); onEdit() }}>✏ Edit</button>
           <button className="btn btn-danger btn-sm" onClick={e => { e.stopPropagation(); onDelete() }}>Delete</button>
         </div>
       )}
@@ -293,6 +411,7 @@ export default function GroupsPage() {
   const [inboxes, setInboxes] = useState<InboxOption[]>([])
   const [loading, setLoading] = useState(true)
   const [showModal, setShowModal] = useState(false)
+  const [editGroupData, setEditGroupData] = useState<Group | null>(null)
   const [filterClient, setFilterClient] = useState('')
   const [viewMode, setViewMode] = useState<'list' | 'group' | 'box'>('box')
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set())
@@ -419,6 +538,7 @@ export default function GroupsPage() {
                             </span>
                           </td>
                           <td>
+                            <button className="btn btn-secondary btn-sm" style={{ marginRight: 6 }} onClick={() => setEditGroupData(g)}>✏ Edit</button>
                             <button className="btn btn-danger btn-sm" onClick={() => deleteGroup(g)}>Delete</button>
                           </td>
                         </tr>
@@ -504,6 +624,7 @@ export default function GroupsPage() {
                                     )}
                                   </div>
                                 )}
+                                <button className="btn btn-secondary btn-sm" onClick={() => setEditGroupData(g)}>✏ Edit</button>
                                 <button className="btn btn-danger btn-sm" onClick={() => deleteGroup(g)}>Delete</button>
                               </div>
                             ))}
@@ -528,6 +649,7 @@ export default function GroupsPage() {
                       g={g}
                       expanded={expandedGroups.has(g.id)}
                       onToggleExpand={() => toggleExpand(g.id)}
+                      onEdit={() => setEditGroupData(g)}
                       onDelete={() => deleteGroup(g)}
                     />
                   ))}
@@ -545,6 +667,9 @@ export default function GroupsPage() {
 
       {showModal && (
         <CreateGroupModal clients={clients} inboxes={inboxes} onClose={() => setShowModal(false)} onSave={fetchAll} />
+      )}
+      {editGroupData && (
+        <EditGroupModal group={editGroupData} inboxes={inboxes} onClose={() => setEditGroupData(null)} onSave={fetchAll} />
       )}
     </>
   )

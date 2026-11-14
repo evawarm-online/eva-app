@@ -12,6 +12,21 @@ interface Group  { id: string; name: string; clientId: string }
 interface Inbox  { id: string; email: string; clientId: string; groupId?: string; connectionStatus: string }
 interface MessageSet { id: string; name: string; subject: string; message: string; replyTo?: string }
 interface RecipientList { id: string; name: string; description?: string; _count: { recipients: number } }
+
+interface LivePlan {
+  id: string
+  name: string
+  clientId: string
+  groupId: string | null
+  timezone: string
+  status: string
+  archived: boolean
+  createdAt: string
+  client: { id: string; name: string }
+  group: { id: string; name: string } | null
+  slots: { id: string; slotNumber: number; scheduledDate: string; startTime: string; emailCount: number; intervalMinutes: number; status: string }[]
+  emailStats: { total: number; sent: number; failed: number; pending: number }
+}
 interface LocalSlot extends SlotConfig {
   _localId: string
   _errors?: string[]
@@ -99,6 +114,252 @@ function PillBtn({ count, label, color, onClick, disabled }: { count: number; la
   )
 }
 
+// ── Live Campaigns Tab ────────────────────────────────────────────────────────
+function LiveCampaignsTab({ plans, loading, toast, onRefresh }: {
+  plans: LivePlan[]
+  loading: boolean
+  toast: (msg: string, type: 'success' | 'error' | 'info') => void
+  onRefresh: () => void
+}) {
+  const [rescheduleId, setRescheduleId] = useState<string | null>(null)
+  const [filterStatus, setFilterStatus] = useState('')
+
+  const statusColors: Record<string, { bg: string; color: string; border: string }> = {
+    Scheduled: { bg: 'rgba(99,102,241,0.08)', color: '#6366f1', border: 'rgba(99,102,241,0.25)' },
+    Sent:      { bg: 'rgba(16,185,129,0.08)', color: '#10b981', border: 'rgba(16,185,129,0.25)' },
+    Failed:    { bg: 'rgba(239,68,68,0.08)',  color: '#ef4444', border: 'rgba(239,68,68,0.25)' },
+    Cancelled: { bg: 'rgba(100,100,120,0.08)', color: '#6b7280', border: 'rgba(100,100,120,0.2)' },
+    Paused:    { bg: 'rgba(245,158,11,0.08)', color: '#d97706', border: 'rgba(245,158,11,0.3)' },
+  }
+
+  const statusIcon: Record<string, string> = {
+    Scheduled: '📡', Sent: '✅', Failed: '❌', Cancelled: '🚫', Paused: '⏸',
+  }
+
+  const updatePlan = async (id: string, body: Record<string, unknown>) => {
+    const res = await fetch(`/api/schedule/plans/${id}`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    })
+    if (!res.ok) { const e = await res.json(); toast(e.error || 'Update failed', 'error'); return false }
+    onRefresh()
+    return true
+  }
+
+  const deletePlan = async (plan: LivePlan) => {
+    if (!confirm(`Delete campaign "${plan.name}"? All queued emails will be removed.`)) return
+    const res = await fetch(`/api/schedule/plans/${plan.id}`, { method: 'DELETE' })
+    if (!res.ok) { const e = await res.json(); toast(e.error || 'Delete failed', 'error'); return }
+    toast(`"${plan.name}" deleted`, 'success')
+    onRefresh()
+  }
+
+  const filtered = filterStatus ? plans.filter(p => p.status === filterStatus) : plans
+  const statuses = [...new Set(plans.map(p => p.status))]
+
+  if (loading) return <div className="empty-state"><div className="spinner" /></div>
+
+  if (plans.length === 0) return (
+    <div className="empty-state">
+      <div style={{ fontSize: 48, marginBottom: 12 }}>📡</div>
+      <div className="empty-title">No live campaigns yet</div>
+      <div className="empty-subtitle">Switch to the Builder tab to create and schedule a campaign</div>
+    </div>
+  )
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      {/* Filter bar */}
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <select className="form-select" style={{ maxWidth: 180, fontSize: 12 }} value={filterStatus} onChange={e => setFilterStatus(e.target.value)}>
+          <option value="">All statuses ({plans.length})</option>
+          {statuses.map(s => <option key={s} value={s}>{s} ({plans.filter(p => p.status === s).length})</option>)}
+        </select>
+        <span className="text-muted" style={{ fontSize: 12 }}>{filtered.length} campaign{filtered.length !== 1 ? 's' : ''}</span>
+      </div>
+
+      {filtered.map(plan => {
+        const sc = statusColors[plan.status] || statusColors['Scheduled']
+        const si = statusIcon[plan.status] || '📋'
+        const { total, sent, failed, pending } = plan.emailStats
+        const pct = total > 0 ? Math.round((sent / total) * 100) : 0
+        const isPaused = plan.status === 'Paused'
+        const isActive = plan.status === 'Scheduled'
+        const isDone = plan.status === 'Sent' || plan.status === 'Cancelled' || plan.status === 'Failed'
+
+        return (
+          <div key={plan.id} style={{
+            border: `1.5px solid ${sc.border}`, borderRadius: 14,
+            background: 'var(--bg-card)', overflow: 'hidden',
+            boxShadow: '0 2px 8px rgba(0,0,0,0.06)',
+          }}>
+            {/* Header */}
+            <div style={{ padding: '16px 20px', display: 'flex', alignItems: 'flex-start', gap: 14 }}>
+              <div style={{
+                width: 42, height: 42, borderRadius: 10, flexShrink: 0,
+                background: sc.bg, border: `1px solid ${sc.border}`,
+                display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 20,
+              }}>{si}</div>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 2 }}>{plan.name}</div>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                  {plan.client.name}{plan.group ? ` · ${plan.group.name}` : ''} · {plan.timezone}
+                  <span style={{ marginLeft: 8, color: '#9ca3af' }}>· Created {new Date(plan.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</span>
+                </div>
+              </div>
+              {/* Status badge */}
+              <span style={{ fontSize: 11, fontWeight: 700, padding: '4px 12px', borderRadius: 20, background: sc.bg, color: sc.color, border: `1px solid ${sc.border}`, whiteSpace: 'nowrap', flexShrink: 0 }}>
+                {plan.status}
+              </span>
+            </div>
+
+            {/* Progress bar */}
+            {total > 0 && (
+              <div style={{ padding: '0 20px 12px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--text-muted)', marginBottom: 5 }}>
+                  <span>{sent} sent · {failed > 0 ? `${failed} failed · ` : ''}{pending} pending</span>
+                  <span style={{ fontWeight: 700, color: pct === 100 ? '#10b981' : 'var(--text)' }}>{pct}%</span>
+                </div>
+                <div style={{ height: 6, background: 'var(--border)', borderRadius: 4, overflow: 'hidden' }}>
+                  <div style={{ display: 'flex', height: '100%' }}>
+                    <div style={{ width: `${pct}%`, background: failed > 0 ? 'linear-gradient(90deg, #10b981, #10b981)' : '#10b981', borderRadius: 4, transition: 'width 0.5s' }} />
+                    {failed > 0 && <div style={{ width: `${Math.round((failed / total) * 100)}%`, background: '#ef4444' }} />}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Slots summary */}
+            {plan.slots.length > 0 && (
+              <div style={{ padding: '0 20px 12px', display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {plan.slots.map(s => (
+                  <span key={s.id} style={{
+                    fontSize: 10, padding: '3px 8px', borderRadius: 6,
+                    background: 'rgba(99,102,241,0.07)', border: '1px solid rgba(99,102,241,0.15)',
+                    color: '#6366f1', fontFamily: 'monospace',
+                  }}>
+                    {s.scheduledDate} {s.startTime} · {s.emailCount}✉ · {s.intervalMinutes}min
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {/* Actions footer */}
+            <div style={{
+              padding: '10px 20px', borderTop: '1px solid var(--border)',
+              display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap',
+              background: 'rgba(0,0,0,0.02)',
+            }}>
+              {/* Pause / Resume */}
+              {isActive && (
+                <button className="btn btn-secondary btn-sm" onClick={async () => {
+                  if (await updatePlan(plan.id, { status: 'Paused' })) toast(`"${plan.name}" paused`, 'success')
+                }}>⏸ Pause</button>
+              )}
+              {isPaused && (
+                <button className="btn btn-secondary btn-sm" onClick={async () => {
+                  if (await updatePlan(plan.id, { status: 'Scheduled' })) toast(`"${plan.name}" resumed`, 'success')
+                }}>▶ Resume</button>
+              )}
+              {/* Re-schedule */}
+              {!isDone && (
+                <button className="btn btn-secondary btn-sm" onClick={() => setRescheduleId(plan.id)}>📅 Re-schedule</button>
+              )}
+              {/* Cancel */}
+              {(isActive || isPaused) && (
+                <button className="btn btn-ghost btn-sm" style={{ color: '#ef4444' }} onClick={async () => {
+                  if (!confirm(`Cancel "${plan.name}"? All pending emails will be cancelled.`)) return
+                  if (await updatePlan(plan.id, { status: 'Cancelled' })) toast(`"${plan.name}" cancelled`, 'success')
+                }}>❌ Cancel</button>
+              )}
+              {/* Archive */}
+              {isDone && (
+                <button className="btn btn-ghost btn-sm" style={{ color: 'var(--text-muted)' }} onClick={async () => {
+                  if (await updatePlan(plan.id, { archived: true })) toast('Archived', 'success')
+                }}>📦 Archive</button>
+              )}
+              {/* Delete */}
+              <button className="btn btn-danger btn-sm" style={{ marginLeft: 'auto' }} onClick={() => deletePlan(plan)}>🗑 Delete</button>
+            </div>
+          </div>
+        )
+      })}
+
+      {/* Re-schedule modal */}
+      {rescheduleId && (() => {
+        const plan = plans.find(p => p.id === rescheduleId)
+        if (!plan) return null
+        return <RescheduleModal plan={plan} onClose={() => setRescheduleId(null)} onSave={async (slots) => {
+          const ok = await updatePlan(plan.id, { slots })
+          if (ok) { toast('Re-scheduled successfully', 'success'); setRescheduleId(null) }
+        }} />
+      })()}
+    </div>
+  )
+}
+
+// ── Re-schedule Modal ─────────────────────────────────────────────────────────
+function RescheduleModal({ plan, onClose, onSave }: {
+  plan: LivePlan
+  onClose: () => void
+  onSave: (slots: { id: string; scheduledDate: string; startTime: string; intervalMinutes: number }[]) => void
+}) {
+  const [slots, setSlots] = useState(plan.slots.map(s => ({
+    id: s.id, scheduledDate: s.scheduledDate, startTime: s.startTime, intervalMinutes: s.intervalMinutes,
+  })))
+  const [saving, setSaving] = useState(false)
+
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 1200, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20, backdropFilter: 'blur(3px)' }}
+      onClick={onClose}>
+      <div style={{ background: '#fff', borderRadius: 16, padding: 28, width: '100%', maxWidth: 520, maxHeight: '88vh', overflowY: 'auto', boxShadow: '0 20px 60px rgba(0,0,0,0.3)' }}
+        onClick={e => e.stopPropagation()}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20 }}>
+          <div>
+            <h3 style={{ fontWeight: 700, fontSize: 17, color: '#1a1a2e', marginBottom: 2 }}>📅 Re-schedule</h3>
+            <p style={{ fontSize: 12, color: '#6b7280' }}>{plan.name}</p>
+          </div>
+          <button onClick={onClose} style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 20, color: '#9ca3af' }}>✕</button>
+        </div>
+        <div className="info-box" style={{ marginBottom: 16 }}>
+          Only pending emails will be re-timed. Already sent emails are not affected.
+        </div>
+        {slots.map((s, i) => (
+          <div key={s.id} style={{ border: '1px solid var(--border)', borderRadius: 10, padding: '14px 16px', marginBottom: 10 }}>
+            <div style={{ fontWeight: 600, fontSize: 12, color: 'var(--text-muted)', marginBottom: 10 }}>Slot {i + 1}</div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10 }}>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label" style={{ fontSize: 11 }}>Date</label>
+                <input className="form-input" type="date" value={s.scheduledDate}
+                  onChange={e => setSlots(prev => prev.map((x, j) => j === i ? { ...x, scheduledDate: e.target.value } : x))} />
+              </div>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label" style={{ fontSize: 11 }}>Start Time</label>
+                <input className="form-input" type="time" value={s.startTime}
+                  onChange={e => setSlots(prev => prev.map((x, j) => j === i ? { ...x, startTime: e.target.value } : x))} />
+              </div>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label" style={{ fontSize: 11 }}>Interval (min)</label>
+                <input className="form-input" type="number" min={0} value={s.intervalMinutes}
+                  onChange={e => setSlots(prev => prev.map((x, j) => j === i ? { ...x, intervalMinutes: Number(e.target.value) } : x))} />
+              </div>
+            </div>
+          </div>
+        ))}
+        <div style={{ display: 'flex', gap: 10, marginTop: 8 }}>
+          <button className="btn btn-secondary" style={{ flex: 1 }} onClick={onClose}>Cancel</button>
+          <button className="btn btn-primary" style={{ flex: 2 }} disabled={saving} onClick={async () => {
+            setSaving(true)
+            await onSave(slots)
+            setSaving(false)
+          }}>
+            {saving ? <><span className="spinner" /> Saving...</> : '✅ Confirm Re-schedule'}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 // ── Main page ─────────────────────────────────────────────────────────────────
 export default function SchedulePage() {
   const { toast } = useToast()
@@ -109,6 +370,8 @@ export default function SchedulePage() {
   const [inboxes,        setInboxes]        = useState<Inbox[]>([])
   const [messageSets,    setMessageSets]    = useState<MessageSet[]>([])
   const [recipientLists, setRecipientLists] = useState<RecipientList[]>([])
+  const [livePlans,      setLivePlans]      = useState<LivePlan[]>([])
+  const [liveLoading,    setLiveLoading]    = useState(false)
 
   // Rows
   const [campaigns, setCampaigns] = useState<CampaignRow[]>(() => {
@@ -145,6 +408,7 @@ export default function SchedulePage() {
   const [submitting, setSubmitting] = useState(false)
   const [previewRowId, setPreviewRowId] = useState<string | null>(null)
   const [infoRowId, setInfoRowId] = useState<string | null>(null)
+  const [activeTab, setActiveTab] = useState<'builder' | 'live'>('builder')
 
   // Fetch
   const fetchData = useCallback(async () => {
@@ -163,6 +427,14 @@ export default function SchedulePage() {
   }, [])
   useEffect(() => { fetchData() }, [fetchData])
 
+  const fetchLivePlans = useCallback(async () => {
+    setLiveLoading(true)
+    const data = await fetch('/api/schedule/plans').then(r => r.json())
+    setLivePlans(Array.isArray(data) ? data : [])
+    setLiveLoading(false)
+  }, [])
+  useEffect(() => { fetchLivePlans() }, [fetchLivePlans])
+
   // Persist campaigns to localStorage on every change
   useEffect(() => {
     try {
@@ -172,8 +444,22 @@ export default function SchedulePage() {
   }, [campaigns])
 
   // Row helpers
-  const updateRow = (id: string, patch: Partial<CampaignRow>) =>
-    setCampaigns(prev => prev.map(r => r.id === id ? { ...r, ...patch } : r))
+  const updateRow = (id: string, patch: Partial<CampaignRow>) => {
+    setCampaigns(prev => prev.map(r => {
+      if (r.id !== id) return r
+      const updated = { ...r, ...patch }
+      // Auto-calculate emailCount when listIds or inboxIds change
+      const listsChanged = patch.listIds !== undefined
+      const inboxesChanged = patch.inboxIds !== undefined
+      if ((listsChanged || inboxesChanged) && updated.slots.length > 0) {
+        const totalRec = recipientLists.filter(l => updated.listIds.includes(l.id)).reduce((s, l) => s + l._count.recipients, 0)
+        const inboxCount = updated.inboxIds.length || 1
+        const suggested = totalRec > 0 ? Math.ceil(totalRec / inboxCount) : updated.slots[0].emailCount
+        updated.slots = updated.slots.map(s => ({ ...s, emailCount: suggested }))
+      }
+      return updated
+    }))
+  }
 
   const addRow = () => setCampaigns(prev => [...prev, { ...makeRow(), timezone: globalTz }])
 
@@ -319,24 +605,56 @@ export default function SchedulePage() {
       <div className="page-header">
         <div>
           <h1 className="page-title">Schedule</h1>
-          <p className="page-subtitle">Add campaign rows, fill each column, then schedule all in one click</p>
+          <p className="page-subtitle">{activeTab === 'builder' ? 'Add campaign rows, fill each column, then schedule all in one click' : 'Manage and monitor your live campaigns'}</p>
         </div>
         <div className="flex gap-2" style={{ alignItems: 'center', flexWrap: 'wrap' }}>
-          <select className="form-select" style={{ fontSize: 12 }} value={globalTz} onChange={e => setGlobalTz(e.target.value)}>
-            {TIMEZONES.map(tz => <option key={tz.value} value={tz.value}>{tz.label}</option>)}
-          </select>
-          <button className="btn btn-ghost" style={{ fontSize: 12, color: 'var(--text-muted)' }}
-            onClick={() => { if (confirm('Clear all draft rows?')) { localStorage.removeItem('schedule_campaigns'); setCampaigns([makeRow()]) } }}>
-            Clear Drafts
-          </button>
-          <button className="btn btn-secondary" onClick={addRow}>+ Add Row</button>
-          <button className="btn btn-primary" disabled={readyCount === 0 || submitting} onClick={scheduleAll}>
-            {submitting ? <><span className="spinner" /> Scheduling...</> : `🚀 Schedule All (${readyCount})`}
-          </button>
+          {/* Tab switcher */}
+          <div style={{ display: 'flex', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, padding: 3, gap: 2 }}>
+            <button onClick={() => setActiveTab('builder')} style={{
+              padding: '5px 14px', borderRadius: 6, border: 'none', cursor: 'pointer', fontSize: 12, fontWeight: 600,
+              background: activeTab === 'builder' ? 'var(--accent)' : 'transparent',
+              color: activeTab === 'builder' ? '#fff' : 'var(--text-muted)', transition: 'all 0.15s',
+            }}>📋 Builder</button>
+            <button onClick={() => { setActiveTab('live'); fetchLivePlans() }} style={{
+              padding: '5px 14px', borderRadius: 6, border: 'none', cursor: 'pointer', fontSize: 12, fontWeight: 600,
+              background: activeTab === 'live' ? 'var(--accent)' : 'transparent',
+              color: activeTab === 'live' ? '#fff' : 'var(--text-muted)', transition: 'all 0.15s',
+            }}>📡 Live Campaigns {livePlans.length > 0 && <span style={{ marginLeft: 4, background: 'rgba(255,255,255,0.3)', borderRadius: 10, padding: '0 6px', fontSize: 10 }}>{livePlans.length}</span>}</button>
+          </div>
+          {activeTab === 'builder' && (
+            <>
+              <select className="form-select" style={{ fontSize: 12 }} value={globalTz} onChange={e => setGlobalTz(e.target.value)}>
+                {TIMEZONES.map(tz => <option key={tz.value} value={tz.value}>{tz.label}</option>)}
+              </select>
+              <button className="btn btn-ghost" style={{ fontSize: 12, color: 'var(--text-muted)' }}
+                onClick={() => { if (confirm('Clear all draft rows?')) { localStorage.removeItem('schedule_campaigns'); setCampaigns([makeRow()]) } }}>
+                Clear Drafts
+              </button>
+              <button className="btn btn-secondary" onClick={addRow}>+ Add Row</button>
+              <button className="btn btn-primary" disabled={readyCount === 0 || submitting} onClick={scheduleAll}>
+                {submitting ? <><span className="spinner" /> Scheduling...</> : `🚀 Schedule All (${readyCount})`}
+              </button>
+            </>
+          )}
+          {activeTab === 'live' && (
+            <button className="btn btn-secondary" style={{ fontSize: 12 }} onClick={fetchLivePlans}>↻ Refresh</button>
+          )}
         </div>
       </div>
 
       <div className="page-body">
+        {/* ══════════════════ LIVE CAMPAIGNS TAB ══════════════════ */}
+        {activeTab === 'live' && (
+          <LiveCampaignsTab
+            plans={livePlans}
+            loading={liveLoading}
+            toast={toast}
+            onRefresh={fetchLivePlans}
+          />
+        )}
+
+        {/* ══════════════════ BUILDER TAB ══════════════════ */}
+        {activeTab === 'builder' && (<>
         {/* Summary banner */}
         {(scheduledCount > 0 || errorCount > 0) && (
           <div style={{
@@ -347,7 +665,7 @@ export default function SchedulePage() {
           }}>
             {scheduledCount > 0 && <span>✅ <strong>{scheduledCount}</strong> campaign{scheduledCount !== 1 ? 's' : ''} scheduled</span>}
             {errorCount > 0 && <span style={{ color: '#ef4444' }}>❌ <strong>{errorCount}</strong> failed — hover ❌ to see reason</span>}
-            <a href="/queue" className="text-muted" style={{ marginLeft: 'auto', fontSize: 12 }}>View Queue →</a>
+            <button className="btn btn-ghost btn-sm" style={{ marginLeft: 'auto', fontSize: 12 }} onClick={() => { setActiveTab('live'); fetchLivePlans() }}>View Live Campaigns →</button>
           </div>
         )}
 
@@ -544,6 +862,8 @@ export default function SchedulePage() {
           <span>❌ Error (hover for detail)</span>
           <span style={{ marginLeft: 'auto' }}>Tip: ⧉ to duplicate a row</span>
         </div>
+      </>)}
+
       </div>
 
       {/* ══════════════════════════════════════════════════════════════════════
@@ -722,28 +1042,34 @@ export default function SchedulePage() {
                 <ScheduleConflictWarning slots={modalRow.slots} />
 
                 <div className="slot-list">
-                  {modalRow.slots.map((slot, i) => (
-                    <ScheduleSlotCard
-                      key={slot._localId}
-                      slot={slot}
-                      index={i + 1}
-                      messageSets={messageSets}
-                      defaultMessageSetId={modalRow.messageSetId}
-                      timezone={modalRow.timezone || globalTz}
-                      onUpdate={changes =>
-                        updateRow(modalRow.id, { slots: modalRow.slots.map(s => s._localId === slot._localId ? { ...s, ...changes, _errors: undefined } : s) })
-                      }
-                      onDuplicate={() => {
-                        const idx = modalRow.slots.findIndex(s => s._localId === slot._localId)
-                        const copy: LocalSlot = { ...slot, _localId: newSlotId(), _errors: undefined }
-                        updateRow(modalRow.id, { slots: [...modalRow.slots.slice(0, idx + 1), copy, ...modalRow.slots.slice(idx + 1)] })
-                      }}
-                      onDelete={() => {
-                        if (modalRow.slots.length <= 1) { toast('At least one slot required', 'error'); return }
-                        updateRow(modalRow.id, { slots: modalRow.slots.filter(s => s._localId !== slot._localId) })
-                      }}
-                    />
-                  ))}
+                  {(() => {
+                    const totalRec = recipientLists.filter(l => modalRow.listIds.includes(l.id)).reduce((s, l) => s + l._count.recipients, 0)
+                    const inboxCount = modalRow.inboxIds.length || 1
+                    const suggestedCount = totalRec > 0 ? Math.ceil(totalRec / inboxCount) : 0
+                    return modalRow.slots.map((slot, i) => (
+                      <ScheduleSlotCard
+                        key={slot._localId}
+                        slot={slot}
+                        index={i + 1}
+                        messageSets={messageSets}
+                        defaultMessageSetId={modalRow.messageSetId}
+                        timezone={modalRow.timezone || globalTz}
+                        suggestion={{ count: suggestedCount, totalRec, inboxCount }}
+                        onUpdate={changes =>
+                          updateRow(modalRow.id, { slots: modalRow.slots.map(s => s._localId === slot._localId ? { ...s, ...changes, _errors: undefined } : s) })
+                        }
+                        onDuplicate={() => {
+                          const idx = modalRow.slots.findIndex(s => s._localId === slot._localId)
+                          const copy: LocalSlot = { ...slot, _localId: newSlotId(), _errors: undefined }
+                          updateRow(modalRow.id, { slots: [...modalRow.slots.slice(0, idx + 1), copy, ...modalRow.slots.slice(idx + 1)] })
+                        }}
+                        onDelete={() => {
+                          if (modalRow.slots.length <= 1) { toast('At least one slot required', 'error'); return }
+                          updateRow(modalRow.id, { slots: modalRow.slots.filter(s => s._localId !== slot._localId) })
+                        }}
+                      />
+                    ))
+                  })()}
                 </div>
 
                 <div className="slot-add-row" style={{ marginTop: 12 }}>

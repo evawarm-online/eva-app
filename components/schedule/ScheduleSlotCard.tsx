@@ -10,6 +10,7 @@ interface Props {
   messageSets: MessageSet[]
   defaultMessageSetId: string
   timezone: string
+  suggestion?: { count: number; totalRec: number; inboxCount: number }
   onUpdate: (changes: Partial<SlotConfig>) => void
   onDuplicate: () => void
   onDelete: () => void
@@ -42,7 +43,7 @@ function formatSlotSummary(slot: SlotConfig, defaultMsgId: string, messageSets: 
   return parts.join(' · ')
 }
 
-export default function ScheduleSlotCard({ slot, index, messageSets, defaultMessageSetId, timezone, onUpdate, onDuplicate, onDelete }: Props) {
+export default function ScheduleSlotCard({ slot, index, messageSets, defaultMessageSetId, timezone, suggestion, onUpdate, onDuplicate, onDelete }: Props) {
   const [advanced, setAdvanced] = useState(false)
   const [collapsed, setCollapsed] = useState(false)
 
@@ -114,6 +115,13 @@ export default function ScheduleSlotCard({ slot, index, messageSets, defaultMess
                 value={slot.emailCount}
                 onChange={e => onUpdate({ emailCount: Math.max(1, Number(e.target.value)) })}
               />
+              {suggestion && (
+                <p className="text-muted text-sm" style={{ marginTop: 4, fontSize: 11 }}>
+                  {suggestion.totalRec > 0
+                    ? <>📊 ~{suggestion.count}/inbox · {suggestion.totalRec} recipients ÷ {suggestion.inboxCount} inbox{suggestion.inboxCount !== 1 ? 'es' : ''}</>
+                    : '⚠ No recipient lists selected yet'}
+                </p>
+              )}
             </div>
             <div className="form-group">
               <label className="form-label">
