@@ -1,8 +1,8 @@
 import type { Metadata } from 'next'
 
 export const metadata: Metadata = {
-  title: 'Privacy Policy — Bulk Email SaaS',
-  description: 'Privacy policy for Bulk Email SaaS Gmail OAuth integration',
+  title: 'Privacy Policy — Evawarm',
+  description: 'Privacy policy for Evawarm Gmail OAuth integration',
 }
 
 export default function PrivacyPage() {
@@ -12,8 +12,8 @@ export default function PrivacyPage() {
       <p style={{ color: '#666', marginBottom: 48, fontSize: 15 }}>Last updated: September 4, 2026 · Effective: September 4, 2026</p>
 
       <p style={{ marginBottom: 32 }}>
-        This Privacy Policy describes how Bulk Email SaaS (&quot;we&quot;, &quot;our&quot;, or &quot;us&quot;), operated at
-        <strong> https://bulk-email-saas.onrender.com</strong>, collects, uses, stores, and protects information
+        This Privacy Policy describes how Evawarm (&quot;we&quot;, &quot;our&quot;, or &quot;us&quot;), operated at
+        <strong> https://app.evawarm.online</strong>, collects, uses, stores, and protects information
         when you use our email scheduling platform. By using our service, you agree to the practices described in this policy.
       </p>
 
@@ -68,7 +68,7 @@ export default function PrivacyPage() {
       {/* Section 3 */}
       <h2 style={{ fontSize: 22, fontWeight: 700, marginBottom: 12, marginTop: 40, fontFamily: 'system-ui, sans-serif', borderBottom: '2px solid #eee', paddingBottom: 8 }}>3. Google API Services — Limited Use Disclosure</h2>
       <p>
-        Bulk Email SaaS&apos;s use of information received from Google APIs adheres to the{' '}
+        Evawarm&apos;s use of information received from Google APIs adheres to the{' '}
         <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noreferrer" style={{ color: '#1a73e8' }}>
           Google API Services User Data Policy
         </a>
@@ -104,7 +104,7 @@ export default function PrivacyPage() {
         <a href="https://myaccount.google.com/permissions" target="_blank" rel="noreferrer" style={{ color: '#1a73e8' }}>
           https://myaccount.google.com/permissions
         </a>{' '}
-        and removing Bulk Email SaaS from the list of authorized apps.
+        and removing Evawarm from the list of authorized apps.
       </p>
 
       {/* Section 6 */}
@@ -141,14 +141,14 @@ export default function PrivacyPage() {
         If you have questions or requests regarding this Privacy Policy or your data, please contact:
       </p>
       <address style={{ fontStyle: 'normal', marginTop: 12, padding: '16px 20px', background: '#f9f9f9', borderRadius: 8, display: 'inline-block' }}>
-        <strong>Bulk Email SaaS</strong><br />
-        Email: <a href="mailto:admin@bulk-email-saas.onrender.com" style={{ color: '#1a73e8' }}>admin@bulk-email-saas.onrender.com</a><br />
-        Website: <a href="https://bulk-email-saas.onrender.com" style={{ color: '#1a73e8' }}>https://bulk-email-saas.onrender.com</a>
+        <strong>Evawarm</strong><br />
+        Email: <a href="mailto:support@evawarm.online" style={{ color: '#1a73e8' }}>support@evawarm.online</a><br />
+        Website: <a href="https://app.evawarm.online" style={{ color: '#1a73e8' }}>https://app.evawarm.online</a>
       </address>
 
       <hr style={{ borderColor: '#eee', marginTop: 48, marginBottom: 24 }} />
       <p style={{ color: '#888', fontSize: 14 }}>
-        <a href="/" style={{ color: '#1a73e8' }}>← Back to Bulk Email SaaS</a>
+        <a href="/" style={{ color: '#1a73e8' }}>← Back to Evawarm</a>
         {' · '}
         <a href="/terms" style={{ color: '#1a73e8' }}>Terms of Service</a>
       </p>

@@ -2,7 +2,7 @@ import type { Metadata } from 'next'
 import './globals.css'
 
 export const metadata: Metadata = {
-  title: 'Bulk Email SaaS — Internal Dashboard',
+  title: 'Evawarm — Web App',
   description: 'Manage sender inboxes, recipients, content, and scheduled email sends.',
   verification: {
     google: 'bqUm8KZFBrkMw2QV5XaBINVMtGwsORk-dTTDYufv0bU',

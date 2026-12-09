@@ -1,15 +1,15 @@
 import type { Metadata } from 'next'
 
 export const metadata: Metadata = {
-  title: 'Terms of Service — Bulk Email SaaS',
-  description: 'Terms of service for Bulk Email SaaS',
+  title: 'Terms of Service — Evawarm',
+  description: 'Terms of service for Evawarm',
 }
 
 export default function TermsPage() {
   const lastUpdated = 'September 4, 2026'
-  const appName = 'Bulk Email SaaS'
-  const contactEmail = 'admin@bulk-email-saas.onrender.com'
-  const appUrl = 'https://bulk-email-saas.onrender.com'
+  const appName = 'Evawarm'
+  const contactEmail = 'support@evawarm.online'
+  const appUrl = 'https://app.evawarm.online'
 
   return (
     <main style={{ maxWidth: 800, margin: '0 auto', padding: '48px 24px', fontFamily: 'system-ui, sans-serif', lineHeight: 1.7, color: '#e2e8f0' }}>

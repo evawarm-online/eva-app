@@ -89,10 +89,10 @@ export default function LoginPage() {
             boxShadow: '0 8px 24px rgba(99,102,241,0.4)',
           }}>✉</div>
           <h1 style={{ fontSize: 22, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 6 }}>
-            Bulk Email SaaS
+            Evawarm
           </h1>
           <p style={{ fontSize: 13.5, color: 'var(--text-muted)' }}>
-            Internal Agency Tool — Sign in to continue
+            Evawarm Web App — Sign in to continue
           </p>
         </div>
 

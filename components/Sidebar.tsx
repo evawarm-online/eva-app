@@ -29,8 +29,8 @@ export default function Sidebar() {
   return (
     <aside className="sidebar">
       <div className="sidebar-logo">
-        <h1>Bulk Email SaaS</h1>
-        <p>Internal Agency Tool</p>
+        <h1>Evawarm</h1>
+        <p>Evawarm Web App</p>
       </div>
       <nav className="sidebar-nav">
         <div className="sidebar-section">Navigation</div>
