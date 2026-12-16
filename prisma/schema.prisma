@@ -54,11 +54,15 @@ model Inbox {
 }
 
 model RecipientList {
-  id          String   @id @default(cuid())
-  name        String   @unique
-  description String?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id                     String    @id @default(cuid())
+  name                   String    @unique
+  description            String?
+  authorizationConfirmed Boolean   @default(false) @map("authorization_confirmed")
+  authorizedClientName   String?   @map("authorized_client_name") @db.VarChar(255)
+  authorizedBy           String?   @map("authorized_by") @db.VarChar(255)
+  authorizationTimestamp DateTime? @map("authorization_timestamp")
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
 
   recipients Recipient[]
 }

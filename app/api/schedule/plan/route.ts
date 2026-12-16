@@ -1,6 +1,11 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { generateScheduleJobs, validateSlot, localToUtc, type SlotConfig, type SendMode } from '@/lib/scheduleEngine'
+import {
+  findUnauthorizedListNames,
+  findUnauthorizedListNamesForRecipients,
+  formatUnauthorizedListsError,
+} from '@/lib/recipientListAuth'
 
 export async function POST(req: Request) {
   try {
@@ -52,11 +57,26 @@ export async function POST(req: Request) {
     // Resolve recipients: from explicit IDs + from lists (de-duped)
     let resolvedRecipientIds: string[] = Array.isArray(recipientIds) ? recipientIds : []
     if (recipientListIds?.length) {
+      const unauthorizedLists = await findUnauthorizedListNames(prisma, recipientListIds)
+      if (unauthorizedLists.length > 0) {
+        return NextResponse.json(
+          { error: formatUnauthorizedListsError(unauthorizedLists, 'schedule') },
+          { status: 400 }
+        )
+      }
       const listRecipients = await prisma.recipient.findMany({
         where: { recipientListId: { in: recipientListIds }, status: 'active' },
         select: { id: true },
       })
       resolvedRecipientIds = [...new Set([...resolvedRecipientIds, ...listRecipients.map(r => r.id)])]
+    }
+
+    const unauthorizedFromIds = await findUnauthorizedListNamesForRecipients(prisma, resolvedRecipientIds)
+    if (unauthorizedFromIds.length > 0) {
+      return NextResponse.json(
+        { error: formatUnauthorizedListsError(unauthorizedFromIds, 'schedule') },
+        { status: 400 }
+      )
     }
 
     // Load and validate recipients

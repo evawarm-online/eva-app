@@ -3,6 +3,7 @@ import { PrismaClient } from '@prisma/client'
 import { DemoEmailProvider } from './providers/DemoEmailProvider'
 import { GmailEmailProvider } from './providers/GmailEmailProvider'
 import type { EmailProvider } from './providers/EmailProvider'
+import { formatUnauthorizedListsError } from '../lib/recipientListAuth'
 
 /**
  * Worker scheduler — runs as a long-lived background process on Render.
@@ -80,7 +81,7 @@ async function processQueue() {
     },
     include: {
       inbox: true,
-      recipient: true,
+      recipient: { include: { recipientList: true } },
       messageSet: true,
     },
     orderBy: { scheduledAt: 'asc' },
@@ -110,6 +111,23 @@ async function processQueue() {
     log(`Processing: ${email.inbox.email} → ${email.recipient.email} (${email.messageSet.subject})`)
 
     try {
+      const list = email.recipient.recipientList
+      if (list && !list.authorizationConfirmed) {
+        const blockMsg = formatUnauthorizedListsError([list.name], 'send')
+        await prisma.scheduledEmail.update({
+          where: { id: email.id },
+          data: { status: 'Failed', errorMessage: blockMsg },
+        })
+        await prisma.activityLog.create({
+          data: {
+            message: `Blocked: ${email.inbox.email} → ${email.recipient.email} | ${blockMsg}`,
+            level: 'error',
+          },
+        })
+        log(`⛔ ${blockMsg}`)
+        continue
+      }
+
       const result = await provider.send({
         from: email.inbox.email,
         to: email.recipient.email,

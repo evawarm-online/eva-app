@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { buildHtmlBody, buildRawGmailMessage } from '@/worker/providers/emailBuilder'
+import { formatUnauthorizedListsError } from '@/lib/recipientListAuth'
 
 /**
  * Replace {{name}} and {{email}} template variables with recipient values.
@@ -110,7 +111,7 @@ async function runCron() {
     },
     include: {
       inbox: true,
-      recipient: true,
+      recipient: { include: { recipientList: true } },
       messageSet: true,
     },
     orderBy: { scheduledAt: 'asc' },
@@ -134,6 +135,24 @@ async function runCron() {
     if (updated.count === 0) continue // already claimed by another runner
 
     try {
+      const list = email.recipient.recipientList
+      if (list && !list.authorizationConfirmed) {
+        const blockMsg = formatUnauthorizedListsError([list.name], 'send')
+        await prisma.scheduledEmail.update({
+          where: { id: email.id },
+          data: { status: 'Failed', errorMessage: blockMsg },
+        })
+        await prisma.activityLog.create({
+          data: {
+            message: `Blocked: ${email.inbox.email} → ${email.recipient.email} | ${blockMsg}`,
+            level: 'error',
+            category: 'system_error',
+          },
+        })
+        failed++
+        continue
+      }
+
       if (email.inbox.isDemo || email.inbox.provider === 'demo') {
         // ── DEMO MODE ──────────────────────────────────────────────────────
         const resolvedBody = substituteVariables(email.messageSet.message, email.recipient)

@@ -11,7 +11,15 @@ interface Client { id: string; name: string }
 interface Group  { id: string; name: string; clientId: string }
 interface Inbox  { id: string; email: string; clientId: string; groupId?: string; connectionStatus: string }
 interface MessageSet { id: string; name: string; subject: string; message: string; replyTo?: string }
-interface RecipientList { id: string; name: string; description?: string; _count: { recipients: number } }
+interface RecipientList {
+  id: string
+  name: string
+  description?: string
+  authorizationConfirmed?: boolean
+  authorizedClientName?: string | null
+  authorizedBy?: string | null
+  _count: { recipients: number }
+}
 
 interface LivePlan {
   id: string
@@ -564,7 +572,9 @@ export default function SchedulePage() {
       })
       const data = await res.json()
       if (!res.ok) {
-        setCampaigns(prev => prev.map(r => r.id === rowId ? { ...r, rowStatus: 'error', error: data.error || 'Failed' } : r))
+        const errMsg = data.error || 'Failed'
+        setCampaigns(prev => prev.map(r => r.id === rowId ? { ...r, rowStatus: 'error', error: errMsg } : r))
+        toast(errMsg, 'error')
       } else {
         setCampaigns(prev => prev.map(r => r.id === rowId ? { ...r, rowStatus: 'scheduled', scheduledCount: data.created, slotsCreated: data.slotsCreated } : r))
         toast('Campaign scheduled!', 'success')
@@ -986,7 +996,18 @@ export default function SchedulePage() {
                                   listIds: checked ? modalRow.listIds.filter(x => x !== list.id) : [...modalRow.listIds, list.id]
                                 })} />
                               <div style={{ flex: 1 }}>
-                                <div style={{ fontWeight: 600, fontSize: 13, color: '#111827' }}>📋 {list.name}</div>
+                                <div style={{ fontWeight: 600, fontSize: 13, color: '#111827', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                  <span>📋 {list.name}</span>
+                                  {list.authorizationConfirmed ? (
+                                    <span style={{ fontSize: 10, fontWeight: 600, color: '#059669', background: 'rgba(16,185,129,0.12)', padding: '1px 6px', borderRadius: 10 }}>
+                                      ✓ Authorized
+                                    </span>
+                                  ) : (
+                                    <span style={{ fontSize: 10, fontWeight: 600, color: '#d97706', background: 'rgba(245,158,11,0.15)', padding: '1px 6px', borderRadius: 10 }}>
+                                      ⚠ Not authorized
+                                    </span>
+                                  )}
+                                </div>
                                 {list.description && <div style={{ fontSize: 11, color: '#6b7280' }}>{list.description}</div>}
                               </div>
                               <span style={{ fontSize: 11, fontWeight: 700, color: '#10b981', background: 'rgba(16,185,129,0.1)', padding: '2px 8px', borderRadius: 20 }}>

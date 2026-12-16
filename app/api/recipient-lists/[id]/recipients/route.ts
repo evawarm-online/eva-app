@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
+import { validateAuthorizationAttestation } from '@/lib/recipientListAuth'
 
 function isValidEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
@@ -49,6 +50,11 @@ export async function POST(req: Request, { params }: Params) {
     if (!list) return NextResponse.json({ error: 'List not found' }, { status: 404 })
 
     const body = await req.json()
+    const attestation = validateAuthorizationAttestation(body)
+    if (!attestation.ok) {
+      return NextResponse.json({ error: attestation.error }, { status: 400 })
+    }
+
     type Entry = { email: string; name?: string }
     let entries: Entry[] = []
 
@@ -90,9 +96,20 @@ export async function POST(req: Request, { params }: Params) {
       }
     }
 
+    const now = new Date()
+    await prisma.recipientList.update({
+      where: { id },
+      data: {
+        authorizationConfirmed: true,
+        authorizedClientName: attestation.clientName,
+        authorizedBy: attestation.authorizedBy,
+        authorizationTimestamp: now,
+      },
+    })
+
     await prisma.activityLog.create({
       data: {
-        message: `Added to list "${list.name}": ${results.created} new, ${results.assigned} assigned`,
+        message: `Added to list "${list.name}": ${results.created} new, ${results.assigned} assigned (authorized by ${attestation.authorizedBy} for ${attestation.clientName})`,
         level: 'info', category: 'user_action',
       },
     })

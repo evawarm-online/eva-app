@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
+import { findUnauthorizedListNamesForRecipients, formatUnauthorizedListsError } from '@/lib/recipientListAuth'
 
 export async function POST(req: Request) {
   try {
@@ -8,6 +9,21 @@ export async function POST(req: Request) {
     // items: Array<{ inboxId, recipientId, scheduledAt }>
 
     if (!items?.length) return NextResponse.json({ error: 'No items to schedule' }, { status: 400 })
+
+    const recipientIds: string[] = Array.from(
+      new Set(
+        (items as Array<{ recipientId?: string }>)
+          .map(item => item.recipientId)
+          .filter((id): id is string => typeof id === 'string' && id.length > 0)
+      )
+    )
+    const unauthorizedLists = await findUnauthorizedListNamesForRecipients(prisma, recipientIds)
+    if (unauthorizedLists.length > 0) {
+      return NextResponse.json(
+        { error: formatUnauthorizedListsError(unauthorizedLists, 'schedule') },
+        { status: 400 }
+      )
+    }
 
     // Use createMany (single SQL INSERT) instead of $transaction([...array]).
     // $transaction with an array uses Prisma's interactive transaction protocol,

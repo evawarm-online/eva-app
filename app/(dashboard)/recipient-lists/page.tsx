@@ -6,9 +6,27 @@ interface RecipientList {
   id: string
   name: string
   description?: string
+  authorizationConfirmed: boolean
+  authorizedClientName?: string | null
+  authorizedBy?: string | null
+  authorizationTimestamp?: string | null
   createdAt: string
   updatedAt: string
   _count: { recipients: number }
+}
+
+function formatAuthorizationText(list: RecipientList): string | null {
+  if (!list.authorizationConfirmed || !list.authorizedBy || !list.authorizedClientName) {
+    return null
+  }
+  const dateStr = list.authorizationTimestamp
+    ? new Date(list.authorizationTimestamp).toLocaleDateString('en-US', {
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric',
+      })
+    : 'N/A'
+  return `Authorized by ${list.authorizedBy} for ${list.authorizedClientName} on ${dateStr}`
 }
 
 interface Recipient {
@@ -94,6 +112,10 @@ function AddRecipientsModal({ list, onClose, onSave }: {
   const [saving, setSaving] = useState(false)
   const [csvEntries, setCsvEntries] = useState<{ email: string; name: string }[]>([])
   const [csvError, setCsvError] = useState('')
+  const [authorizationConfirmed, setAuthorizationConfirmed] = useState(false)
+  const [authorizedClientName, setAuthorizedClientName] = useState('')
+  const [authorizedBy, setAuthorizedBy] = useState('')
+  const [formError, setFormError] = useState('')
 
   const parsed = useMemo(() => {
     if (format === 'csv') return csvEntries
@@ -131,22 +153,46 @@ function AddRecipientsModal({ list, onClose, onSave }: {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!parsed.length) { toast('No entries entered', 'error'); return }
+    setFormError('')
+    if (!parsed.length) {
+      setFormError('Please enter or upload at least one recipient.')
+      toast('No entries entered', 'error')
+      return
+    }
+    if (!authorizationConfirmed || !authorizedClientName.trim() || !authorizedBy.trim()) {
+      const msg = 'Please tick the authorization checkbox and fill in both Client organization and Authorized by (name).'
+      setFormError(msg)
+      toast(msg, 'error')
+      return
+    }
     setSaving(true)
     try {
       const res = await fetch(`/api/recipient-lists/${list.id}/recipients`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ entries: parsed }),
+        body: JSON.stringify({
+          entries: parsed,
+          authorizationConfirmed,
+          authorizedClientName: authorizedClientName.trim(),
+          authorizedBy: authorizedBy.trim(),
+        }),
       })
       const data = await res.json()
+      if (!res.ok) {
+        const errMsg = data.error || 'Upload failed'
+        setFormError(errMsg)
+        toast(errMsg, 'error')
+        return
+      }
       toast(
         `Created: ${data.created ?? 0}, Assigned: ${data.assigned ?? 0}, Skipped: ${data.skipped ?? 0}`,
         'success'
       )
       onSave(); onClose()
-    } catch { toast('Network error', 'error') }
-    finally { setSaving(false) }
+    } catch {
+      setFormError('Network error')
+      toast('Network error', 'error')
+    } finally { setSaving(false) }
   }
 
   return (
@@ -220,13 +266,91 @@ function AddRecipientsModal({ list, onClose, onSave }: {
             <div style={{
               background: 'rgba(59,130,246,0.08)', border: '1px solid rgba(59,130,246,0.2)',
               borderRadius: 8, padding: '10px 14px', fontSize: 12, color: 'var(--color-muted)',
+              marginBottom: 14,
             }}>
               💡 Existing recipients will be assigned to this list. Duplicates within the list are skipped.
+            </div>
+
+            {/* Authorization Attestation */}
+            <div style={{
+              border: '1px solid var(--border)',
+              borderRadius: 10,
+              padding: '14px 16px',
+              background: 'var(--bg-secondary, rgba(99,102,241,0.04))',
+            }}>
+              <label style={{
+                display: 'flex', alignItems: 'flex-start', gap: 10,
+                cursor: 'pointer', fontSize: 12.5, lineHeight: 1.5, marginBottom: 12,
+              }}>
+                <input
+                  type="checkbox"
+                  checked={authorizationConfirmed}
+                  onChange={e => {
+                    setAuthorizationConfirmed(e.target.checked)
+                    if (formError) setFormError('')
+                  }}
+                  style={{ marginTop: 3, width: 16, height: 16, flexShrink: 0, cursor: 'pointer' }}
+                />
+                <span>
+                  I confirm these recipients are employees of the client organization named below, and that the client has authorized Evawarm to send internal staff email to them.
+                </span>
+              </label>
+
+              <div className="two-col" style={{ gap: 10 }}>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label" htmlFor="auth-client-org">Client organization *</label>
+                  <input
+                    id="auth-client-org"
+                    type="text"
+                    className="form-input"
+                    required
+                    maxLength={255}
+                    value={authorizedClientName}
+                    onChange={e => {
+                      setAuthorizedClientName(e.target.value)
+                      if (formError) setFormError('')
+                    }}
+                    placeholder="e.g. Acme Corp"
+                  />
+                </div>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label" htmlFor="auth-by-name">Authorized by (name) *</label>
+                  <input
+                    id="auth-by-name"
+                    type="text"
+                    className="form-input"
+                    required
+                    maxLength={255}
+                    value={authorizedBy}
+                    onChange={e => {
+                      setAuthorizedBy(e.target.value)
+                      if (formError) setFormError('')
+                    }}
+                    placeholder="e.g. Jane Doe"
+                  />
+                </div>
+              </div>
+
+              {formError && (
+                <p role="alert" style={{ color: '#ef4444', fontSize: 12, marginTop: 10, marginBottom: 0, fontWeight: 500 }}>
+                  ⚠ {formError}
+                </p>
+              )}
             </div>
           </div>
           <div className="modal-footer">
             <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
-            <button type="submit" className="btn btn-primary" disabled={saving || parsed.length === 0}>
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={
+                saving ||
+                parsed.length === 0 ||
+                !authorizationConfirmed ||
+                !authorizedClientName.trim() ||
+                !authorizedBy.trim()
+              }
+            >
               {saving ? 'Adding...' : `Add ${parsed.length || ''} Recipient${parsed.length !== 1 ? 's' : ''}`}
             </button>
           </div>
@@ -332,16 +456,35 @@ function ListDetailPanel({ list, onClose, onRefresh }: {
       }} onClick={e => e.stopPropagation()}>
 
         {/* Header */}
-        <div style={{ padding: '20px 24px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 12 }}>
-          <div style={{ flex: 1 }}>
-            <div style={{ fontWeight: 700, fontSize: 16 }}>📋 {list.name}</div>
-            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
-              {list._count.recipients} recipient{list._count.recipients !== 1 ? 's' : ''}
-              {list.description && ` · ${list.description}`}
+        <div style={{ padding: '20px 24px', borderBottom: '1px solid var(--border)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <div style={{ flex: 1 }}>
+              <div style={{ fontWeight: 700, fontSize: 16 }}>📋 {list.name}</div>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                {list._count.recipients} recipient{list._count.recipients !== 1 ? 's' : ''}
+                {list.description && ` · ${list.description}`}
+              </div>
             </div>
+            <button className="btn btn-primary btn-sm" onClick={() => setShowAdd(true)}>+ Add</button>
+            <button className="btn btn-ghost btn-sm" onClick={onClose}>✕</button>
           </div>
-          <button className="btn btn-primary btn-sm" onClick={() => setShowAdd(true)}>+ Add</button>
-          <button className="btn btn-ghost btn-sm" onClick={onClose}>✕</button>
+          {(() => {
+            const authText = formatAuthorizationText(list)
+            return (
+              <div style={{
+                marginTop: 10,
+                padding: '7px 10px',
+                borderRadius: 8,
+                fontSize: 12,
+                fontWeight: 500,
+                background: authText ? 'rgba(16,185,129,0.1)' : 'rgba(245,158,11,0.12)',
+                border: `1px solid ${authText ? 'rgba(16,185,129,0.25)' : 'rgba(245,158,11,0.3)'}`,
+                color: authText ? '#10b981' : '#f59e0b',
+              }}>
+                {authText ? `✓ ${authText}` : '⚠ Not authorized — upload recipients with authorization attestation before sending'}
+              </div>
+            )
+          })()}
         </div>
 
         {/* Search */}
@@ -485,6 +628,25 @@ function ListCard({ list, onSelect, onRename, onDelete }: {
         </span>
       </div>
 
+      {/* Authorization attestation status */}
+      {(() => {
+        const authText = formatAuthorizationText(list)
+        return (
+          <div style={{
+            padding: '7px 10px',
+            borderRadius: 8,
+            fontSize: 11.5,
+            lineHeight: 1.4,
+            fontWeight: 500,
+            background: authText ? 'rgba(16,185,129,0.09)' : 'rgba(245,158,11,0.1)',
+            border: `1px solid ${authText ? 'rgba(16,185,129,0.25)' : 'rgba(245,158,11,0.3)'}`,
+            color: authText ? '#10b981' : '#f59e0b',
+          }}>
+            {authText ? `✓ ${authText}` : '⚠ Not authorized — upload with attestation to send'}
+          </div>
+        )
+      })()}
+
       {/* Footer actions */}
       <div style={{ display: 'flex', gap: 8, paddingTop: 4, borderTop: '1px solid var(--border)' }}>
         <button className="btn btn-primary btn-sm" style={{ flex: 1 }} onClick={onSelect}>View / Add</button>
@@ -502,8 +664,12 @@ export default function RecipientListsPage() {
   const [loading, setLoading] = useState(true)
   const [modal, setModal] = useState<'create' | null>(null)
   const [renamingList, setRenamingList] = useState<RecipientList | null>(null)
-  const [selectedList, setSelectedList] = useState<RecipientList | null>(null)
+  const [selectedListId, setSelectedListId] = useState<string | null>(null)
   const [search, setSearch] = useState('')
+  const selectedList = useMemo(
+    () => lists.find(l => l.id === selectedListId) || null,
+    [lists, selectedListId]
+  )
 
   const fetchLists = useCallback(async () => {
     const res = await fetch('/api/recipient-lists')
@@ -521,7 +687,7 @@ export default function RecipientListsPage() {
     const res = await fetch(`/api/recipient-lists/${list.id}`, { method: 'DELETE' })
     if (!res.ok) { const err = await res.json(); toast(err.error || 'Delete failed', 'error'); return }
     toast(`List "${list.name}" deleted`, 'success')
-    if (selectedList?.id === list.id) setSelectedList(null)
+    if (selectedListId === list.id) setSelectedListId(null)
     fetchLists()
   }
 
@@ -581,7 +747,7 @@ export default function RecipientListsPage() {
               <ListCard
                 key={list.id}
                 list={list}
-                onSelect={() => setSelectedList(list)}
+                onSelect={() => setSelectedListId(list.id)}
                 onRename={() => setRenamingList(list)}
                 onDelete={() => deleteList(list)}
               />
@@ -599,7 +765,7 @@ export default function RecipientListsPage() {
       {selectedList && (
         <ListDetailPanel
           list={selectedList}
-          onClose={() => setSelectedList(null)}
+          onClose={() => setSelectedListId(null)}
           onRefresh={fetchLists}
         />
       )}

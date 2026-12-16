@@ -1,6 +1,11 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { generateScheduleJobs, validateSlot, detectConflicts, type SlotConfig, type SendMode } from '@/lib/scheduleEngine'
+import {
+  findUnauthorizedListNames,
+  findUnauthorizedListNamesForRecipients,
+  formatUnauthorizedListsError,
+} from '@/lib/recipientListAuth'
 
 export async function POST(req: Request) {
   try {
@@ -46,6 +51,13 @@ export async function POST(req: Request) {
     // Resolve recipients: from explicit IDs + from lists (de-duped)
     let resolvedIds: string[] = Array.isArray(recipientIds) ? recipientIds : []
     if (recipientListIds?.length) {
+      const unauthorizedLists = await findUnauthorizedListNames(prisma, recipientListIds)
+      if (unauthorizedLists.length > 0) {
+        return NextResponse.json(
+          { error: formatUnauthorizedListsError(unauthorizedLists, 'schedule') },
+          { status: 400 }
+        )
+      }
       const listRecipients = await prisma.recipient.findMany({
         where: { recipientListId: { in: recipientListIds }, status: 'active' },
         select: { id: true },
@@ -54,6 +66,14 @@ export async function POST(req: Request) {
     }
     if (!resolvedIds.length) {
       return NextResponse.json({ error: 'At least one recipient is required (select a recipient list)' }, { status: 400 })
+    }
+
+    const unauthorizedFromIds = await findUnauthorizedListNamesForRecipients(prisma, resolvedIds)
+    if (unauthorizedFromIds.length > 0) {
+      return NextResponse.json(
+        { error: formatUnauthorizedListsError(unauthorizedFromIds, 'schedule') },
+        { status: 400 }
+      )
     }
 
     const recipients = await prisma.recipient.findMany({ where: { id: { in: resolvedIds } } })
