@@ -154,7 +154,7 @@ function LiveCampaignsTab({ plans, loading, toast, onRefresh }: {
   }
 
   const deletePlan = async (plan: LivePlan) => {
-    if (!confirm(`Delete campaign "${plan.name}"? All queued emails will be removed.`)) return
+    if (!confirm(`Delete send "${plan.name}"? All queued emails will be removed.`)) return
     const res = await fetch(`/api/schedule/plans/${plan.id}`, { method: 'DELETE' })
     if (!res.ok) { const e = await res.json(); toast(e.error || 'Delete failed', 'error'); return }
     toast(`"${plan.name}" deleted`, 'success')
@@ -169,8 +169,8 @@ function LiveCampaignsTab({ plans, loading, toast, onRefresh }: {
   if (plans.length === 0) return (
     <div className="empty-state">
       <div style={{ fontSize: 48, marginBottom: 12 }}>📡</div>
-      <div className="empty-title">No live campaigns yet</div>
-      <div className="empty-subtitle">Switch to the Builder tab to create and schedule a campaign</div>
+      <div className="empty-title">No live sends yet</div>
+      <div className="empty-subtitle">Switch to the Builder tab to create and schedule a send</div>
     </div>
   )
 
@@ -182,7 +182,7 @@ function LiveCampaignsTab({ plans, loading, toast, onRefresh }: {
           <option value="">All statuses ({plans.length})</option>
           {statuses.map(s => <option key={s} value={s}>{s} ({plans.filter(p => p.status === s).length})</option>)}
         </select>
-        <span className="text-muted" style={{ fontSize: 12 }}>{filtered.length} campaign{filtered.length !== 1 ? 's' : ''}</span>
+        <span className="text-muted" style={{ fontSize: 12 }}>{filtered.length} send{filtered.length !== 1 ? 's' : ''}</span>
       </div>
 
       {filtered.map(plan => {
@@ -496,7 +496,7 @@ export default function SchedulePage() {
   // Schedule all ready rows
   const scheduleAll = async () => {
     const ready = campaigns.filter(r => isReady(r) && r.rowStatus !== 'scheduled')
-    if (!ready.length) { toast('No ready campaigns — fill all fields in at least one row', 'error'); return }
+    if (!ready.length) { toast('No ready sends — fill all fields in at least one row', 'error'); return }
 
     const skipped = campaigns.filter(r => !isReady(r) && r.rowStatus !== 'scheduled').length
     if (skipped) toast(`${skipped} incomplete row${skipped !== 1 ? 's' : ''} will be skipped`, 'info' as 'success')
@@ -577,7 +577,7 @@ export default function SchedulePage() {
         toast(errMsg, 'error')
       } else {
         setCampaigns(prev => prev.map(r => r.id === rowId ? { ...r, rowStatus: 'scheduled', scheduledCount: data.created, slotsCreated: data.slotsCreated } : r))
-        toast('Campaign scheduled!', 'success')
+        toast('Send scheduled!', 'success')
       }
     } catch {
       setCampaigns(prev => prev.map(r => r.id === rowId ? { ...r, rowStatus: 'error', error: 'Network error' } : r))
@@ -600,7 +600,7 @@ export default function SchedulePage() {
       <div className="page-header">
         <div>
           <h1 className="page-title">Schedule</h1>
-          <p className="page-subtitle">{activeTab === 'builder' ? 'Add campaign rows, fill each column, then schedule all in one click' : 'Manage and monitor your live campaigns'}</p>
+          <p className="page-subtitle">{activeTab === 'builder' ? 'Add send rows, fill each column, then schedule all in one click' : 'Manage and monitor your live sends'}</p>
         </div>
         <div className="flex gap-2" style={{ alignItems: 'center', flexWrap: 'wrap' }}>
           {/* Tab switcher */}
@@ -614,7 +614,7 @@ export default function SchedulePage() {
               padding: '5px 14px', borderRadius: 6, border: 'none', cursor: 'pointer', fontSize: 12, fontWeight: 600,
               background: activeTab === 'live' ? 'var(--accent)' : 'transparent',
               color: activeTab === 'live' ? '#fff' : 'var(--text-muted)', transition: 'all 0.15s',
-            }}>📡 Live Campaigns {livePlans.length > 0 && <span style={{ marginLeft: 4, background: 'rgba(255,255,255,0.3)', borderRadius: 10, padding: '0 6px', fontSize: 10 }}>{livePlans.length}</span>}</button>
+            }}>📡 Live Sends {livePlans.length > 0 && <span style={{ marginLeft: 4, background: 'rgba(255,255,255,0.3)', borderRadius: 10, padding: '0 6px', fontSize: 10 }}>{livePlans.length}</span>}</button>
           </div>
           {activeTab === 'builder' && (
             <>
@@ -658,9 +658,9 @@ export default function SchedulePage() {
             background: errorCount > 0 ? 'rgba(239,68,68,0.06)' : 'rgba(16,185,129,0.06)',
             border: `1px solid ${errorCount > 0 ? 'rgba(239,68,68,0.2)' : 'rgba(16,185,129,0.2)'}`,
           }}>
-            {scheduledCount > 0 && <span>✅ <strong>{scheduledCount}</strong> campaign{scheduledCount !== 1 ? 's' : ''} scheduled</span>}
+            {scheduledCount > 0 && <span>✅ <strong>{scheduledCount}</strong> send{scheduledCount !== 1 ? 's' : ''} scheduled</span>}
             {errorCount > 0 && <span style={{ color: '#ef4444' }}>❌ <strong>{errorCount}</strong> failed — hover ❌ to see reason</span>}
-            <button className="btn btn-ghost btn-sm" style={{ marginLeft: 'auto', fontSize: 12 }} onClick={() => { setActiveTab('live'); fetchLivePlans() }}>View Live Campaigns →</button>
+            <button className="btn btn-ghost btn-sm" style={{ marginLeft: 'auto', fontSize: 12 }} onClick={() => { setActiveTab('live'); fetchLivePlans() }}>View Live Sends →</button>
           </div>
         )}
 
@@ -796,7 +796,7 @@ export default function SchedulePage() {
                           <span style={{ fontSize: 11, color: '#ef4444' }} title={row.error}>⚠ Error</span>
                         )}
                         <div style={{ display: 'flex', gap: 2, justifyContent: 'center', flexWrap: 'wrap', marginTop: done ? 4 : 0 }}>
-                          <button onClick={() => setDetailRowId(row.id)} title="Campaign Info & Preview"
+                          <button onClick={() => setDetailRowId(row.id)} title="Send Info & Preview"
                             style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#6366f1', fontSize: 15, padding: '3px 6px', borderRadius: 4, lineHeight: 1 }}>
                             ℹ
                           </button>
@@ -832,7 +832,7 @@ export default function SchedulePage() {
             padding: '9px 14px', background: 'var(--surface)', borderTop: '1px solid var(--border)',
             display: 'flex', alignItems: 'center', gap: 14, fontSize: 12,
           }}>
-            <button className="btn btn-ghost btn-sm" style={{ fontSize: 12 }} onClick={addRow}>+ Add Campaign Row</button>
+            <button className="btn btn-ghost btn-sm" style={{ fontSize: 12 }} onClick={addRow}>+ Add Send Row</button>
             <span className="text-muted">
               {campaigns.length} row{campaigns.length !== 1 ? 's' : ''} · {readyCount} ready · {scheduledCount} scheduled{errorCount > 0 ? ` · ${errorCount} error` : ''}
             </span>
@@ -1126,7 +1126,7 @@ export default function SchedulePage() {
                 ← Back
               </button>
               <div style={{ flex: 1 }}>
-                <div style={{ fontWeight: 800, fontSize: 17, color: '#1a1a2e' }}>Campaign Preview — {planName}</div>
+                <div style={{ fontWeight: 800, fontSize: 17, color: '#1a1a2e' }}>Send Preview — {planName}</div>
                 <div style={{ fontSize: 12, color: '#6b7280', marginTop: 2 }}>Review all details below, then click Confirm &amp; Schedule</div>
               </div>
               {dr.rowStatus !== 'scheduled' && (
@@ -1146,7 +1146,7 @@ export default function SchedulePage() {
               {/* LEFT */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
                 <div>
-                  <div style={{ fontSize: 11, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 10 }}>Campaign Summary</div>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 10 }}>Send Summary</div>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
                     {[
                       { label: 'Client',       value: dClient?.name || '—' },
@@ -1175,7 +1175,7 @@ export default function SchedulePage() {
                   <div style={{ padding: '14px 18px', borderRadius: 10, background: 'rgba(16,185,129,0.06)', border: '1px solid rgba(16,185,129,0.25)' }}>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                       <div>
-                        <div style={{ fontSize: 10, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', marginBottom: 3 }}>Campaign Starts</div>
+                        <div style={{ fontSize: 10, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', marginBottom: 3 }}>Sending Starts</div>
                         <div style={{ fontSize: 13, fontWeight: 700, color: '#065f46' }}>{startDt.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</div>
                         <div style={{ fontSize: 12, color: '#065f46' }}>at {startDt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</div>
                       </div>

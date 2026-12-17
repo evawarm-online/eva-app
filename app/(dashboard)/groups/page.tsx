@@ -510,7 +510,7 @@ export default function GroupsPage() {
             <div className="empty-state">
               <div style={{ fontSize: 48, marginBottom: 12 }}>◈</div>
               <div className="empty-title">No groups yet</div>
-              <div className="empty-subtitle">Create a group to organize inboxes for a client campaign</div>
+              <div className="empty-subtitle">Create a group to organize inboxes for a client&apos;s internal sends</div>
               <button className="btn btn-primary" style={{ marginTop: 16 }} onClick={() => setShowModal(true)}>+ Create First Group</button>
             </div>
           ) : (
@@ -661,7 +661,7 @@ export default function GroupsPage() {
 
         <div className="info-box mt-4" style={{ marginTop: 16 }}>
           <strong>How groups work:</strong> Create a group and assign inboxes to it directly — or go to <strong>Inboxes</strong> to reassign later.
-          When scheduling campaigns, you can target a specific group of inboxes.
+          When scheduling sends, you can target a specific group of inboxes.
         </div>
       </div>
 

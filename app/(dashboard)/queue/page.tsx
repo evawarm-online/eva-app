@@ -293,7 +293,7 @@ function CampaignCard({
             style={{ fontSize: 11, flexShrink: 0 }}
             onClick={e => {
               e.stopPropagation()
-              if (confirm(`Retry ${plan.counts.Failed} failed email(s) in this campaign?`)) {
+              if (confirm(`Retry ${plan.counts.Failed} failed email(s) in this send?`)) {
                 // load emails if needed then retry
                 fetch(`/api/scheduled-emails?plan=${encodeURIComponent(plan.name)}&status=Failed&limit=500`)
                   .then(r => r.json())
@@ -324,7 +324,7 @@ function CampaignCard({
 
         {/* Delete entire campaign */}
         <button
-          title="Delete entire campaign and all its emails"
+          title="Delete entire send and all its emails"
           onClick={e => {
             e.stopPropagation()
             onDeletePlan(plan.id, plan.name)
@@ -384,7 +384,7 @@ function CampaignCard({
           {loading ? (
             <div style={{ display: 'flex', justifyContent: 'center', padding: 32 }}><div className="spinner" /></div>
           ) : visibleEmails.length === 0 ? (
-            <div className="empty-state" style={{ padding: 24 }}>No emails in this campaign{statusFilter ? ` with status "${statusFilter}"` : ''}.</div>
+            <div className="empty-state" style={{ padding: 24 }}>No emails in this send{statusFilter ? ` with status "${statusFilter}"` : ''}.</div>
           ) : (
             <div style={{ overflowX: 'auto' }}>
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
@@ -547,14 +547,14 @@ export default function QueuePage() {
       body: JSON.stringify({ archived }),
     })
     if (!res.ok) { toast('Failed to update', 'error'); return }
-    toast(archived ? '🗄 Campaign archived' : '↩ Campaign restored to active', 'success')
+    toast(archived ? '🗄 Send archived' : '↩ Send restored to active', 'success')
     fetchPlans()
   }
   const deletePlan = async (id: string, name: string) => {
-    if (!confirm(`Delete campaign "${name}" and ALL its emails permanently?\n\nThis cannot be undone.`)) return
+    if (!confirm(`Delete send "${name}" and ALL its emails permanently?\n\nThis cannot be undone.`)) return
     const res = await fetch(`/api/schedule-plans/${id}`, { method: 'DELETE' })
-    if (!res.ok) { toast('Failed to delete campaign', 'error'); return }
-    toast(`🗑 Campaign "${name}" deleted`, 'success')
+    if (!res.ok) { toast('Failed to delete send', 'error'); return }
+    toast(`🗑 Send "${name}" deleted`, 'success')
     if (expandedId === id) setExpandedId(null)
     fetchPlans()
   }
@@ -592,7 +592,7 @@ export default function QueuePage() {
       <div className="page-header">
         <div>
           <h1 className="page-title">Queue</h1>
-          <p className="page-subtitle">Campaigns grouped by schedule plan — click to expand and see individual emails</p>
+          <p className="page-subtitle">Sends grouped by schedule plan — click to expand and see individual emails</p>
         </div>
         <div className="flex gap-2" style={{ alignItems: 'center' }}>
           <span className="text-muted text-sm">Auto-refresh 15s</span>
@@ -660,7 +660,7 @@ export default function QueuePage() {
         {activeTab === 'archived' && archivedPlans.length > 0 && (
           <div style={{ marginBottom: 16, padding: '10px 16px', borderRadius: 8, background: 'rgba(107,114,128,0.08)', border: '1px solid rgba(107,114,128,0.2)', fontSize: 13, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 10 }}>
             <span>🗄</span>
-            <span>Archived campaigns are read-only. Click <strong>↩ Restore</strong> on any campaign to move it back to Active.</span>
+            <span>Archived sends are read-only. Click <strong>↩ Restore</strong> on any send to move it back to Active.</span>
           </div>
         )}
 
@@ -676,7 +676,7 @@ export default function QueuePage() {
             <button className="btn btn-ghost btn-sm" onClick={() => { setFilterClient(''); setFilterStatus('') }}>✕ Clear filters</button>
           )}
           <span className="text-muted text-sm" style={{ marginLeft: 'auto' }}>
-            {visiblePlans.length} campaign{visiblePlans.length !== 1 ? 's' : ''}
+            {visiblePlans.length} send{visiblePlans.length !== 1 ? 's' : ''}
             {filterStatus ? ` with "${filterStatus}" emails` : ''}
           </span>
         </div>
@@ -688,12 +688,12 @@ export default function QueuePage() {
           <div className="card" style={{ textAlign: 'center', padding: 48 }}>
             <div style={{ fontSize: 48, marginBottom: 12 }}>{activeTab === 'archived' ? '🗄' : '📭'}</div>
             <h3 style={{ fontWeight: 700, marginBottom: 8 }}>
-              {activeTab === 'archived' ? 'No archived campaigns' : 'No campaigns yet'}
+              {activeTab === 'archived' ? 'No archived sends' : 'No sends yet'}
             </h3>
             <p className="text-muted" style={{ marginBottom: 16 }}>
               {activeTab === 'archived'
-                ? 'Archive completed campaigns from the Active tab to keep things tidy.'
-                : 'Go to the Schedule tab to create your first campaign.'}
+                ? 'Archive completed sends from the Active tab to keep things tidy.'
+                : 'Go to the Schedule tab to create your first send.'}
             </p>
             {activeTab === 'active' && <a href="/schedule" className="btn btn-primary">Go to Schedule →</a>}
           </div>
