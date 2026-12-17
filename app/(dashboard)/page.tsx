@@ -271,9 +271,9 @@ export default function DashboardPage() {
           {/* Section header */}
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
             <div>
-              <span style={{ fontWeight: 800, fontSize: 16 }}>📊 Campaign Report</span>
+              <span style={{ fontWeight: 800, fontSize: 16 }}>📊 Delivery Report</span>
               <span style={{ marginLeft: 10, fontSize: 12, color: 'var(--text-muted)' }}>
-                {visibleCampaigns.length} of {filteredCampaigns.length} recent campaign{filteredCampaigns.length !== 1 ? 's' : ''}
+                {visibleCampaigns.length} of {filteredCampaigns.length} recent send{filteredCampaigns.length !== 1 ? 's' : ''}
               </span>
             </div>
             <a href="/queue" style={{ fontSize: 12, color: 'var(--accent)', textDecoration: 'none', fontWeight: 600 }}>View all in Queue →</a>
@@ -370,7 +370,7 @@ export default function DashboardPage() {
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
                 <thead>
                   <tr style={{ background: 'var(--surface)', borderBottom: '2px solid var(--border)' }}>
-                    <th style={{ padding: '9px 14px', textAlign: 'left', fontWeight: 700, fontSize: 11, color: 'var(--text-muted)', letterSpacing: '.05em', textTransform: 'uppercase' }}>Campaign</th>
+                    <th style={{ padding: '9px 14px', textAlign: 'left', fontWeight: 700, fontSize: 11, color: 'var(--text-muted)', letterSpacing: '.05em', textTransform: 'uppercase' }}>Send</th>
                     <th style={{ padding: '9px 10px', textAlign: 'left', fontWeight: 700, fontSize: 11, color: 'var(--text-muted)' }}>Client · Group</th>
                     <th style={{ padding: '9px 10px', textAlign: 'center', fontWeight: 700, fontSize: 11, color: 'var(--text-muted)' }}>Status</th>
                     <th style={{ padding: '9px 10px', textAlign: 'center' }}>{sortBtn('total', 'Total')}</th>
@@ -385,7 +385,7 @@ export default function DashboardPage() {
                   {filteredCampaigns.length === 0 ? (
                     <tr>
                       <td colSpan={9} style={{ padding: 32, textAlign: 'center', color: 'var(--text-muted)', fontSize: 13 }}>
-                        {showArchived ? '🗄 No archived campaigns' : '📭 No campaigns yet — go to Schedule to create one'}
+                        {showArchived ? '🗄 No archived sends' : '📭 No sends yet — go to Schedule to create one'}
                       </td>
                     </tr>
                   ) : visibleCampaigns.map((c, i) => {
@@ -541,7 +541,7 @@ export default function DashboardPage() {
                     <tr>
                       <td colSpan={9} style={{ padding: '12px 18px', textAlign: 'center', borderTop: '1px solid var(--border)', background: 'var(--surface)' }}>
                         <a href="/queue" style={{ fontSize: 12, color: 'var(--accent)', fontWeight: 600, textDecoration: 'none' }}>
-                          + {filteredCampaigns.length - DASH_LIMIT} more campaign{filteredCampaigns.length - DASH_LIMIT !== 1 ? 's' : ''} — View all in Queue →
+                          + {filteredCampaigns.length - DASH_LIMIT} more send{filteredCampaigns.length - DASH_LIMIT !== 1 ? 's' : ''} — View all in Queue →
                         </a>
                       </td>
                     </tr>

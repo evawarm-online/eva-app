@@ -80,7 +80,7 @@ function ListModal({ existing, onClose, onSave }: {
             <div className="form-group">
               <label className="form-label">List Name *</label>
               <input className="form-input" required value={name}
-                onChange={e => setName(e.target.value)} placeholder="e.g. Warm Leads Oct 2026" autoFocus />
+                onChange={e => setName(e.target.value)} placeholder="e.g. HR Announcements — Oct 2026" autoFocus />
             </div>
             <div className="form-group">
               <label className="form-label">Description (optional)</label>

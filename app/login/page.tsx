@@ -1,6 +1,7 @@
 'use client'
 import { useState, FormEvent } from 'react'
 import { useRouter } from 'next/navigation'
+import LegalLinks from '@/components/LegalLinks'
 
 export default function LoginPage() {
   const router = useRouter()
@@ -178,7 +179,10 @@ export default function LoginPage() {
         </form>
 
         <div style={{ marginTop: 24, textAlign: 'center', fontSize: 11.5, color: 'var(--text-muted)' }}>
-          🔐 Secured with HMAC-SHA256 session tokens · 24h sessions
+          🔐 Sessions expire after 24 hours
+        </div>
+        <div style={{ marginTop: 10 }}>
+          <LegalLinks centered />
         </div>
       </div>
     </div>
