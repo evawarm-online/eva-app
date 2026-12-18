@@ -7,6 +7,7 @@ const navItems = [
   { href: '/', label: 'Dashboard', icon: '⊞' },
   { href: '/clients', label: 'Clients', icon: '◎' },
   { href: '/inboxes', label: 'Inboxes', icon: '✉' },
+  { href: '/teams', label: 'Teams', icon: '👥' },
   { href: '/groups', label: 'Sender Groups', icon: '⊡' },
   { href: '/recipient-lists', label: 'Recipient Lists', icon: '◉' },
   { href: '/content', label: 'Content Library', icon: '☰' },
@@ -34,16 +35,19 @@ export default function Sidebar() {
       </div>
       <nav className="sidebar-nav">
         <div className="sidebar-section">Navigation</div>
-        {navItems.map((item) => (
+        {navItems.map((item) => {
+          const isActive = pathname === item.href || (item.href !== '/' && pathname.startsWith(item.href + '/'))
+          return (
           <Link
             key={item.href}
             href={item.href}
-            className={`sidebar-item ${pathname === item.href ? 'active' : ''}`}
+            className={`sidebar-item ${isActive ? 'active' : ''}`}
           >
             <span style={{ fontSize: 15 }}>{item.icon}</span>
             {item.label}
           </Link>
-        ))}
+          )
+        })}
       </nav>
       <div className="sidebar-footer">
         <ThemeToggle />

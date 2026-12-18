@@ -10,10 +10,12 @@ function getOAuth2Client() {
   )
 }
 
-// GET /api/auth/gmail?inboxId=xxx — generates OAuth URL and redirects
+// GET /api/auth/gmail?inboxId=xxx&returnTo=/teams/yyy — generates OAuth URL and redirects
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url)
-  const inboxId = searchParams.get('inboxId')
+  const inboxId = searchParams.get('inboxId') || ''
+  const rawReturnTo = searchParams.get('returnTo') || ''
+  const returnTo = rawReturnTo.startsWith('/') && !rawReturnTo.startsWith('//') ? rawReturnTo : '/inboxes'
 
   if (!process.env.GOOGLE_CLIENT_ID || !process.env.GOOGLE_CLIENT_SECRET) {
     return NextResponse.json(
@@ -23,6 +25,7 @@ export async function GET(req: Request) {
   }
 
   const oauth2Client = getOAuth2Client()
+  const state = returnTo !== '/inboxes' ? JSON.stringify({ inboxId, returnTo }) : inboxId
 
   const authUrl = oauth2Client.generateAuthUrl({
     access_type: 'offline',
@@ -33,7 +36,7 @@ export async function GET(req: Request) {
       'https://www.googleapis.com/auth/gmail.send',
       'https://www.googleapis.com/auth/userinfo.email',
     ],
-    state: inboxId || '',
+    state,
   })
 
   return NextResponse.redirect(authUrl)

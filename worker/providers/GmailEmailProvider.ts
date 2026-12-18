@@ -3,11 +3,13 @@ import { PrismaClient } from '@prisma/client'
 import { google } from 'googleapis'
 import { buildHtmlBody, buildRawGmailMessage } from './emailBuilder'
 
-const prisma = new PrismaClient()
-
-
-
 export class GmailEmailProvider implements EmailProvider {
+  private prisma: PrismaClient
+
+  constructor(prismaClient?: PrismaClient) {
+    this.prisma = prismaClient ?? new PrismaClient()
+  }
+
   async send(params: SendEmailParams): Promise<SendResult> {
     try {
       if (!process.env.GOOGLE_CLIENT_ID || !process.env.GOOGLE_CLIENT_SECRET) {
@@ -18,7 +20,7 @@ export class GmailEmailProvider implements EmailProvider {
       }
 
       // Load inbox + stored OAuth token from DB
-      const inbox = await prisma.inbox.findUnique({ where: { email: params.from } })
+      const inbox = await this.prisma.inbox.findUnique({ where: { email: params.from } })
       if (!inbox) {
         return { success: false, errorMessage: `Inbox not found: ${params.from}` }
       }
@@ -58,7 +60,7 @@ export class GmailEmailProvider implements EmailProvider {
       } catch (refreshErr: unknown) {
         const msg = refreshErr instanceof Error ? refreshErr.message : String(refreshErr)
         // Mark inbox as disconnected so UI shows "Reconnect Gmail"
-        await prisma.inbox.update({
+        await this.prisma.inbox.update({
           where: { email: params.from },
           data: { connectionStatus: 'disconnected', lastChecked: new Date() },
         }).catch(() => {})
@@ -77,7 +79,7 @@ export class GmailEmailProvider implements EmailProvider {
       }
 
       // Persist refreshed token back to DB
-      await prisma.inbox.update({
+      await this.prisma.inbox.update({
         where: { email: params.from },
         data: {
           oauthTokenJson: JSON.stringify(credentials),
@@ -86,8 +88,8 @@ export class GmailEmailProvider implements EmailProvider {
         },
       })
 
-      // Build HTML email with tracking pixel embedded
-      const htmlBody = buildHtmlBody(params.body, params.scheduledEmailId)
+      // Build HTML email with tracking pixel and optional signature embedded
+      const htmlBody = buildHtmlBody(params.body, params.scheduledEmailId, params.signature)
       const rawMessage = buildRawGmailMessage({
         from: params.from,
         to: params.to,
@@ -105,7 +107,7 @@ export class GmailEmailProvider implements EmailProvider {
         requestBody: { raw: rawMessage },
       })
 
-      return { success: true }
+      return { success: true, generatedBody: htmlBody }
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err)
       return { success: false, errorMessage: `Gmail send failed: ${message}` }
@@ -114,7 +116,7 @@ export class GmailEmailProvider implements EmailProvider {
 
   async checkConnection(email: string): Promise<boolean> {
     try {
-      const inbox = await prisma.inbox.findUnique({ where: { email } })
+      const inbox = await this.prisma.inbox.findUnique({ where: { email } })
       if (!inbox?.oauthTokenJson) return false
 
       const token = JSON.parse(inbox.oauthTokenJson)
@@ -125,7 +127,7 @@ export class GmailEmailProvider implements EmailProvider {
       oauth2Client.setCredentials(token)
       const { credentials } = await oauth2Client.refreshAccessToken()
 
-      await prisma.inbox.update({
+      await this.prisma.inbox.update({
         where: { email },
         data: {
           oauthTokenJson: JSON.stringify(credentials),
@@ -138,7 +140,7 @@ export class GmailEmailProvider implements EmailProvider {
       // Mark as disconnected — user will see Reconnect Gmail in UI
       const msg = err instanceof Error ? err.message : String(err)
       console.error(`[GmailProvider] checkConnection failed for ${email}: ${msg}`)
-      await prisma.inbox.update({
+      await this.prisma.inbox.update({
         where: { email },
         data: { connectionStatus: 'disconnected', lastChecked: new Date() },
       }).catch(() => {})

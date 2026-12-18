@@ -5,6 +5,12 @@ import { useToast } from '@/components/ToastProvider'
 // ── Types ─────────────────────────────────────────────────────────────────────
 interface Client { id: string; name: string }
 
+interface RecipientListInfo {
+  id: string
+  name: string
+  description: string | null
+}
+
 interface PlanSummary {
   id: string
   name: string
@@ -17,6 +23,8 @@ interface PlanSummary {
   opens: number
   firstSlot: string | null
   lastSlot:  string | null
+  inboxCount: number
+  recipientLists: RecipientListInfo[]
 }
 
 interface ScheduledEmail {
@@ -29,11 +37,11 @@ interface ScheduledEmail {
   openCount: number
   errorMessage?: string
   generatedBody?: string
-  inbox:      { email: string }
-  recipient:  { email: string; name?: string; recipientList?: { name: string } }
+  inbox:      { id?: string; email: string; connectionStatus?: string; provider?: string }
+  recipient:  { email: string; name?: string; recipientList?: { id?: string; name: string; description?: string | null } }
   messageSet: { name: string; subject: string }
   group?:        { name: string }
-  schedulePlan?: { name: string }
+  schedulePlan?: { id?: string; name: string }
 }
 
 // ── Status config ─────────────────────────────────────────────────────────────
@@ -157,10 +165,11 @@ function ViewEmailModal({ email, onClose }: { email: ScheduledEmail; onClose: ()
 
 // ── Campaign card ─────────────────────────────────────────────────────────────
 function CampaignCard({
-  plan, expanded, onToggle, onCancel, onRetry, onDelete, onSimOpen, onView, onArchive, onDeletePlan,
+  plan, expanded, refreshTick, onToggle, onCancel, onRetry, onDelete, onSimOpen, onView, onArchive, onDeletePlan,
 }: {
   plan: PlanSummary
   expanded: boolean
+  refreshTick: number
   onToggle: () => void
   onCancel: (id: string) => void
   onRetry:  (id: string) => void
@@ -174,50 +183,110 @@ function CampaignCard({
   const [loading, setLoading] = useState(false)
   const [loaded,  setLoaded]  = useState(false)
   const [statusFilter, setStatusFilter] = useState('')
-  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [expandedInboxes, setExpandedInboxes] = useState<Set<string>>(new Set())
+  const [selectedByInbox, setSelectedByInbox] = useState<Record<string, Set<string>>>({})
   const { toast } = useToast()
 
+  const loadEmails = useCallback(() => {
+    setLoading(true)
+    fetch(`/api/scheduled-emails?schedulePlanId=${encodeURIComponent(plan.id)}&limit=1000`, { cache: 'no-store' })
+      .then(r => r.json())
+      .then(d => { setEmails(d.emails || []); setLoaded(true) })
+      .finally(() => setLoading(false))
+  }, [plan.id])
+
   useEffect(() => {
-    if (expanded && !loaded) {
-      setLoading(true)
-      fetch(`/api/scheduled-emails?plan=${encodeURIComponent(plan.name)}&limit=500`)
-        .then(r => r.json())
-        .then(d => { setEmails(d.emails || []); setLoaded(true) })
-        .finally(() => setLoading(false))
+    if (expanded) {
+      loadEmails()
     }
-  }, [expanded, loaded, plan.name])
+  }, [expanded, refreshTick, loadEmails])
 
   const refresh = () => {
-    setLoading(true)
-    fetch(`/api/scheduled-emails?plan=${encodeURIComponent(plan.name)}&limit=500`)
-      .then(r => r.json())
-      .then(d => setEmails(d.emails || []))
-      .finally(() => setLoading(false))
+    loadEmails()
   }
 
   const visibleEmails = statusFilter ? emails.filter(e => e.status === statusFilter) : emails
 
-  // Bulk
-  const toggleRow = (id: string) => setSelected(prev => { const s = new Set(prev); s.has(id) ? s.delete(id) : s.add(id); return s })
-  const toggleAll = () => {
-    const allSel = visibleEmails.every(e => selected.has(e.id))
-    setSelected(prev => {
-      const s = new Set(prev)
-      visibleEmails.forEach(e => allSel ? s.delete(e.id) : s.add(e.id))
-      return s
+  // Group emails by inbox
+  const inboxGroups = (() => {
+    const map = new Map<string, {
+      key: string
+      email: string
+      connectionStatus: string
+      provider: string
+      allEmails: ScheduledEmail[]
+      visible: ScheduledEmail[]
+      lists: RecipientListInfo[]
+    }>()
+    for (const e of emails) {
+      const key = e.inbox.id || e.inbox.email
+      let group = map.get(key)
+      if (!group) {
+        group = {
+          key,
+          email: e.inbox.email,
+          connectionStatus: e.inbox.connectionStatus || 'unknown',
+          provider: e.inbox.provider || 'gmail',
+          allEmails: [],
+          visible: [],
+          lists: [],
+        }
+        map.set(key, group)
+      }
+      group.allEmails.push(e)
+      if (!statusFilter || e.status === statusFilter) {
+        group.visible.push(e)
+      }
+      const rl = e.recipient.recipientList
+      if (rl) {
+        const rlId = rl.id || rl.name
+        if (!group.lists.some(x => (x.id || x.name) === rlId)) {
+          group.lists.push({ id: rlId, name: rl.name, description: rl.description ?? null })
+        }
+      }
+    }
+    const groups = Array.from(map.values())
+    return statusFilter ? groups.filter(g => g.visible.length > 0) : groups
+  })()
+
+  const toggleInboxExpand = (inboxKey: string) => {
+    setExpandedInboxes(prev => {
+      const next = new Set(prev)
+      if (next.has(inboxKey)) next.delete(inboxKey)
+      else next.add(inboxKey)
+      return next
     })
   }
-  const allPageSel  = visibleEmails.length > 0 && visibleEmails.every(e => selected.has(e.id))
-  const someSel     = visibleEmails.some(e => selected.has(e.id))
-  const selectedIds = Array.from(selected)
-  const selEmails   = emails.filter(e => selected.has(e.id))
 
-  const bulkAction = async (action: string, ids: string[]) => {
+  const toggleRow = (inboxKey: string, id: string) => {
+    setSelectedByInbox(prev => {
+      const next = new Set(prev[inboxKey] || [])
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return { ...prev, [inboxKey]: next }
+    })
+  }
+
+  const toggleAllForInbox = (inboxKey: string, rows: ScheduledEmail[]) => {
+    setSelectedByInbox(prev => {
+      const current = prev[inboxKey] || new Set<string>()
+      const allSel = rows.length > 0 && rows.every(e => current.has(e.id))
+      const next = new Set(current)
+      rows.forEach(e => (allSel ? next.delete(e.id) : next.add(e.id)))
+      return { ...prev, [inboxKey]: next }
+    })
+  }
+
+  const bulkAction = async (action: string, ids: string[], inboxKey?: string) => {
     const res  = await fetch('/api/scheduled-emails/bulk-action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, ids }) })
     const data = await res.json()
     if (!res.ok) { toast(data.error || 'Failed', 'error'); return }
     toast(`Done — ${data.affected} email(s) affected`, 'success')
-    setSelected(new Set())
+    if (inboxKey) {
+      setSelectedByInbox(prev => ({ ...prev, [inboxKey]: new Set() }))
+    } else {
+      setSelectedByInbox({})
+    }
     refresh()
   }
 
@@ -245,8 +314,24 @@ function CampaignCard({
             📋 {plan.name}
           </div>
           <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 3 }}>
-            {plan.clientName} · {plan.groupName} · {fmtDate(plan.firstSlot)}{plan.lastSlot && plan.lastSlot !== plan.firstSlot ? ` → ${fmtDate(plan.lastSlot)}` : ''}
+            {plan.clientName} · {plan.groupName} · <strong>{plan.inboxCount}</strong> inbox{plan.inboxCount !== 1 ? 'es' : ''} · {fmtDate(plan.firstSlot)}{plan.lastSlot && plan.lastSlot !== plan.firstSlot ? ` → ${fmtDate(plan.lastSlot)}` : ''}
           </div>
+          {plan.recipientLists && plan.recipientLists.length > 0 && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+              {plan.recipientLists.map(rl => (
+                <span
+                  key={rl.id}
+                  style={{
+                    fontSize: 11, padding: '2px 8px', borderRadius: 6,
+                    background: 'rgba(99,102,241,0.08)', border: '1px solid rgba(99,102,241,0.2)',
+                    color: 'var(--accent)', fontWeight: 600,
+                  }}
+                >
+                  📋 {rl.name}{rl.description ? ` — ${rl.description}` : ''}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Progress bar */}
@@ -294,8 +379,7 @@ function CampaignCard({
             onClick={e => {
               e.stopPropagation()
               if (confirm(`Retry ${plan.counts.Failed} failed email(s) in this send?`)) {
-                // load emails if needed then retry
-                fetch(`/api/scheduled-emails?plan=${encodeURIComponent(plan.name)}&status=Failed&limit=500`)
+                fetch(`/api/scheduled-emails?schedulePlanId=${encodeURIComponent(plan.id)}&status=Failed&limit=500`)
                   .then(r => r.json())
                   .then(d => {
                     const ids = (d.emails || []).map((e: { id: string }) => e.id)
@@ -340,13 +424,13 @@ function CampaignCard({
         </button>
       </div>
 
-      {/* Expanded email sub-table */}
+      {/* Expanded inbox hierarchy */}
       {expanded && (
         <div style={{ borderTop: '1px solid var(--border)', background: 'var(--bg, #fff)' }}>
           {/* Sub-toolbar */}
           <div style={{ padding: '10px 18px', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', borderBottom: '1px solid var(--border)', background: 'rgba(0,0,0,0.02)' }}>
             {/* Status filter tabs */}
-            <div style={{ display: 'flex', gap: 4 }}>
+            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
               {['', 'Scheduled', 'Processing', 'Sent', 'Failed', 'Cancelled'].map(s => (
                 <button key={s} onClick={() => setStatusFilter(s)} style={{
                   padding: '3px 10px', borderRadius: 20, fontSize: 11, fontWeight: 600, cursor: 'pointer',
@@ -361,106 +445,219 @@ function CampaignCard({
 
             <button className="btn btn-ghost btn-sm" style={{ fontSize: 11 }} onClick={refresh}>🔄 Refresh</button>
 
-            {/* Bulk actions bar */}
-            {selected.size > 0 && (
-              <>
-                <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--accent)' }}>☑ {selected.size} selected</span>
-                {selEmails.some(e => e.status === 'Failed') && (
-                  <button className="btn btn-sm" style={{ fontSize: 11, background: '#10b981', color: '#fff' }} onClick={() => bulkAction('retry', selectedIds)}>🔁 Retry</button>
-                )}
-                {selEmails.some(e => ['Scheduled','Failed'].includes(e.status)) && (
-                  <button className="btn btn-sm" style={{ fontSize: 11, background: '#f59e0b', color: '#fff' }} onClick={() => { if (confirm(`Cancel ${selectedIds.length} email(s)?`)) bulkAction('cancel', selectedIds) }}>✕ Cancel</button>
-                )}
-                <button className="btn btn-sm" style={{ fontSize: 11, background: '#ef4444', color: '#fff' }} onClick={() => { if (confirm(`Delete ${selectedIds.length} record(s)?`)) bulkAction('delete', selectedIds) }}>🗑 Delete</button>
-                <button className="btn btn-ghost btn-sm" style={{ fontSize: 11 }} onClick={() => setSelected(new Set())}>Clear</button>
-              </>
-            )}
-
             <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--text-muted)' }}>
-              {loading ? 'Loading…' : `${visibleEmails.length} email${visibleEmails.length !== 1 ? 's' : ''}`}
+              {loading ? 'Loading…' : `${inboxGroups.length} inbox${inboxGroups.length !== 1 ? 'es' : ''} · ${visibleEmails.length} email${visibleEmails.length !== 1 ? 's' : ''}`}
             </span>
           </div>
 
           {loading ? (
             <div style={{ display: 'flex', justifyContent: 'center', padding: 32 }}><div className="spinner" /></div>
-          ) : visibleEmails.length === 0 ? (
+          ) : inboxGroups.length === 0 ? (
             <div className="empty-state" style={{ padding: 24 }}>No emails in this send{statusFilter ? ` with status "${statusFilter}"` : ''}.</div>
           ) : (
-            <div style={{ overflowX: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
-                <thead>
-                  <tr style={{ background: 'var(--surface)', borderBottom: '1px solid var(--border)' }}>
-                    <th style={{ padding: '8px 12px', textAlign: 'left', width: 36 }}>
-                      <input type="checkbox" checked={allPageSel}
-                        ref={el => { if (el) el.indeterminate = someSel && !allPageSel }}
-                        onChange={toggleAll} />
-                    </th>
-                    <th style={{ padding: '8px 10px', textAlign: 'left', color: 'var(--text-muted)', fontWeight: 600, whiteSpace: 'nowrap' }}>From</th>
-                    <th style={{ padding: '8px 10px', textAlign: 'left', color: 'var(--text-muted)', fontWeight: 600, whiteSpace: 'nowrap' }}>To</th>
-                    <th style={{ padding: '8px 10px', textAlign: 'left', color: 'var(--text-muted)', fontWeight: 600, whiteSpace: 'nowrap' }}>Recipient List</th>
-                    <th style={{ padding: '8px 10px', textAlign: 'left', color: 'var(--text-muted)', fontWeight: 600, whiteSpace: 'nowrap' }}>Scheduled At</th>
-                    <th style={{ padding: '8px 10px', textAlign: 'left', color: 'var(--text-muted)', fontWeight: 600 }}>Status</th>
-                    <th style={{ padding: '8px 10px', textAlign: 'center', color: 'var(--text-muted)', fontWeight: 600 }}>Att.</th>
-                    <th style={{ padding: '8px 10px', textAlign: 'left', color: 'var(--text-muted)', fontWeight: 600, whiteSpace: 'nowrap' }}>Sent At</th>
-                    <th style={{ padding: '8px 10px', textAlign: 'center', color: 'var(--text-muted)', fontWeight: 600 }}>Opens</th>
-                    <th style={{ padding: '8px 10px', textAlign: 'left', color: 'var(--text-muted)', fontWeight: 600 }}>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {visibleEmails.map((e, i) => {
-                    const isSel = selected.has(e.id)
-                    return (
-                      <tr key={e.id} style={{ background: isSel ? 'rgba(99,102,241,0.06)' : i % 2 === 0 ? 'transparent' : 'rgba(0,0,0,0.015)', borderBottom: '1px solid var(--border)' }}>
-                        <td style={{ padding: '7px 12px' }}>
-                          <input type="checkbox" checked={isSel} onChange={() => toggleRow(e.id)} />
-                        </td>
-                        <td style={{ padding: '7px 10px', fontFamily: 'monospace', maxWidth: 160 }}>
-                          <span style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 12 }}>{e.inbox.email}</span>
-                        </td>
-                        <td style={{ padding: '7px 10px', fontFamily: 'monospace', color: 'var(--text-muted)', maxWidth: 160 }}>
-                          <span style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 12 }}>
-                            {e.recipient.email}
-                            {e.recipient.name && <span style={{ color: 'var(--text-muted)', fontFamily: 'sans-serif', marginLeft: 4, fontSize: 11 }}>({e.recipient.name})</span>}
+            <div style={{ padding: '12px 18px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {inboxGroups.map(ixGroup => {
+                const isInboxOpen = expandedInboxes.has(ixGroup.key)
+                const ixTotal = ixGroup.allEmails.length
+                const ixSent = ixGroup.allEmails.filter(e => e.status === 'Sent').length
+                const ixFailed = ixGroup.allEmails.filter(e => e.status === 'Failed').length
+                const ixScheduled = ixGroup.allEmails.filter(e => e.status === 'Scheduled').length
+                const ixPct = ixTotal > 0 ? Math.round((ixSent / ixTotal) * 100) : 0
+                const isDisconnected = ixGroup.connectionStatus === 'disconnected'
+
+                const ixSelected = selectedByInbox[ixGroup.key] || new Set<string>()
+                const ixVisible = ixGroup.visible
+                const ixAllSel = ixVisible.length > 0 && ixVisible.every(e => ixSelected.has(e.id))
+                const ixSomeSel = ixVisible.some(e => ixSelected.has(e.id))
+                const ixSelectedIds = Array.from(ixSelected)
+                const ixSelEmails = ixVisible.filter(e => ixSelected.has(e.id))
+
+                return (
+                  <div
+                    key={ixGroup.key}
+                    style={{
+                      border: `1px solid ${isDisconnected ? 'rgba(239,68,68,0.4)' : 'var(--border)'}`,
+                      borderRadius: 10,
+                      overflow: 'hidden',
+                      background: 'var(--bg-card, var(--surface))',
+                    }}
+                  >
+                    {/* Inbox Header Row */}
+                    <div
+                      onClick={() => toggleInboxExpand(ixGroup.key)}
+                      style={{
+                        padding: '12px 16px',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 12,
+                        flexWrap: 'wrap',
+                        background: isInboxOpen ? 'rgba(99,102,241,0.04)' : 'transparent',
+                      }}
+                    >
+                      <span style={{
+                        fontSize: 12, color: 'var(--text-muted)', display: 'inline-block',
+                        transition: 'transform .15s', transform: isInboxOpen ? 'rotate(90deg)' : 'none',
+                      }}>▶</span>
+
+                      <div style={{ flex: 1, minWidth: 200 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <span style={{ fontFamily: 'monospace', fontWeight: 700, fontSize: 13 }}>{ixGroup.email}</span>
+                          <span className={`badge ${['connected', 'demo_connected'].includes(ixGroup.connectionStatus) ? 'badge-success' : 'badge-danger'}`} style={{ fontSize: 10 }}>
+                            {ixGroup.connectionStatus === 'demo_connected' ? 'Demo Connected' : ixGroup.connectionStatus}
                           </span>
-                        </td>
-                        <td style={{ padding: '7px 10px' }}>
-                          {e.recipient.recipientList
-                            ? <span style={{ fontSize: 10, padding: '2px 6px', borderRadius: 4, background: 'rgba(99,102,241,0.1)', color: 'var(--accent)' }}>📋 {e.recipient.recipientList.name}</span>
-                            : <span style={{ color: 'var(--text-muted)' }}>—</span>}
-                        </td>
-                        <td style={{ padding: '7px 10px', whiteSpace: 'nowrap', color: 'var(--text-muted)', fontSize: 11 }}>{fmtDT(e.scheduledAt)}</td>
-                        <td style={{ padding: '7px 10px' }}><StatusBadge status={e.status} /></td>
-                        <td style={{ padding: '7px 10px', textAlign: 'center', color: 'var(--text-muted)' }}>{e.attempts}</td>
-                        <td style={{ padding: '7px 10px', whiteSpace: 'nowrap', color: 'var(--text-muted)', fontSize: 11 }}>
-                          {e.sentAt ? fmtTime(e.sentAt) : '—'}
-                        </td>
-                        <td style={{ padding: '7px 10px', textAlign: 'center' }}>
-                          {e.status === 'Sent'
-                            ? e.openCount > 0
-                              ? <span style={{ color: '#10b981', fontWeight: 700, cursor: 'help' }} title={`First opened: ${e.openedAt ? new Date(e.openedAt).toLocaleString('en-IN') : ''}`}>👁 {e.openCount}</span>
-                              : <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>—</span>
-                            : <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>—</span>}
-                        </td>
-                        <td style={{ padding: '7px 10px' }}>
-                          <div style={{ display: 'flex', gap: 4 }}>
-                            <button className="btn btn-ghost btn-sm" style={{ fontSize: 11 }} onClick={() => onView(e)}>View</button>
-                            {e.status === 'Sent' && (
-                              <button className="btn btn-ghost btn-sm" style={{ fontSize: 10, color: 'var(--text-muted)', border: '1px dashed var(--border)' }} title="Simulate open" onClick={() => onSimOpen(e.id)}>👁</button>
-                            )}
-                            {e.status === 'Failed' && (
-                              <button className="btn btn-sm" style={{ fontSize: 11, background: '#10b981', color: '#fff' }} onClick={() => onRetry(e.id)}>Retry</button>
-                            )}
-                            {['Scheduled','Processing'].includes(e.status) && (
-                              <button className="btn btn-sm" style={{ fontSize: 11, background: '#ef4444', color: '#fff' }} onClick={() => onCancel(e.id)}>Cancel</button>
-                            )}
-                            <button className="btn btn-ghost btn-sm" style={{ fontSize: 10, color: '#ef4444', border: '1px solid #fca5a5' }} title="Delete" onClick={() => onDelete(e.id, e.status)}>🗑</button>
+                        </div>
+                        {ixGroup.lists.length > 0 && (
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
+                            {ixGroup.lists.map(rl => (
+                              <span key={rl.id} style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                                📋 <strong>{rl.name}</strong>{rl.description ? ` — ${rl.description}` : ''}
+                              </span>
+                            ))}
                           </div>
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
+                        )}
+                      </div>
+
+                      {/* Inbox progress bar */}
+                      <div style={{ width: 110, flexShrink: 0 }}>
+                        <div style={{ height: 5, borderRadius: 3, background: '#e5e7eb', overflow: 'hidden' }}>
+                          <div style={{ height: '100%', width: `${ixPct}%`, background: '#10b981', borderRadius: 3 }} />
+                        </div>
+                        <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 3, textAlign: 'center' }}>
+                          {ixSent} / {ixTotal} sent ({ixPct}%)
+                        </div>
+                      </div>
+
+                      {/* Counts */}
+                      <div style={{ display: 'flex', gap: 6, flexShrink: 0, fontSize: 11, fontWeight: 700 }}>
+                        <span style={{ color: '#10b981' }}>✅ {ixSent}</span>
+                        {ixScheduled > 0 && <span style={{ color: '#6366f1' }}>⏳ {ixScheduled}</span>}
+                        {ixFailed > 0 && <span style={{ color: '#ef4444' }}>❌ {ixFailed}</span>}
+                      </div>
+                    </div>
+
+                    {/* Disconnected warning banner */}
+                    {isDisconnected && (
+                      <div style={{
+                        padding: '8px 16px',
+                        background: 'rgba(239,68,68,0.08)',
+                        borderTop: '1px solid rgba(239,68,68,0.2)',
+                        fontSize: 12,
+                        color: '#dc2626',
+                        fontWeight: 600,
+                      }}>
+                        ⚠ This inbox is currently disconnected — reconnect it in <a href="/inboxes" style={{ color: '#dc2626', textDecoration: 'underline' }}>Inboxes</a> or <a href="/teams" style={{ color: '#dc2626', textDecoration: 'underline' }}>Teams</a> so pending emails can send.
+                      </div>
+                    )}
+
+                    {/* Expanded Recipients Table for this Inbox */}
+                    {isInboxOpen && (
+                      <div style={{ borderTop: '1px solid var(--border)' }}>
+                        {/* Per-inbox bulk toolbar */}
+                        {ixSelectedIds.length > 0 && (
+                          <div style={{
+                            padding: '8px 16px',
+                            background: 'rgba(99,102,241,0.06)',
+                            borderBottom: '1px solid var(--border)',
+                            display: 'flex',
+                            gap: 8,
+                            alignItems: 'center',
+                            flexWrap: 'wrap',
+                          }}>
+                            <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--accent)' }}>
+                              ☑ {ixSelectedIds.length} selected in {ixGroup.email}
+                            </span>
+                            {ixSelEmails.some(e => e.status === 'Failed') && (
+                              <button className="btn btn-sm" style={{ fontSize: 11, background: '#10b981', color: '#fff' }} onClick={() => bulkAction('retry', ixSelectedIds, ixGroup.key)}>🔁 Retry</button>
+                            )}
+                            {ixSelEmails.some(e => ['Scheduled', 'Failed'].includes(e.status)) && (
+                              <button className="btn btn-sm" style={{ fontSize: 11, background: '#f59e0b', color: '#fff' }} onClick={() => { if (confirm(`Cancel ${ixSelectedIds.length} email(s)?`)) bulkAction('cancel', ixSelectedIds, ixGroup.key) }}>✕ Cancel</button>
+                            )}
+                            <button className="btn btn-sm" style={{ fontSize: 11, background: '#ef4444', color: '#fff' }} onClick={() => { if (confirm(`Delete ${ixSelectedIds.length} record(s)?`)) bulkAction('delete', ixSelectedIds, ixGroup.key) }}>🗑 Delete</button>
+                            <button className="btn btn-ghost btn-sm" style={{ fontSize: 11 }} onClick={() => setSelectedByInbox(prev => ({ ...prev, [ixGroup.key]: new Set() }))}>Clear</button>
+                          </div>
+                        )}
+
+                        <div style={{ overflowX: 'auto' }}>
+                          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                            <thead>
+                              <tr style={{ background: 'var(--surface)', borderBottom: '1px solid var(--border)' }}>
+                                <th style={{ padding: '8px 12px', textAlign: 'left', width: 36 }}>
+                                  <input
+                                    type="checkbox"
+                                    checked={ixAllSel}
+                                    ref={el => { if (el) el.indeterminate = ixSomeSel && !ixAllSel }}
+                                    onChange={() => toggleAllForInbox(ixGroup.key, ixVisible)}
+                                  />
+                                </th>
+                                <th style={{ padding: '8px 10px', textAlign: 'left', color: 'var(--text-muted)', fontWeight: 600, whiteSpace: 'nowrap' }}>Recipient</th>
+                                <th style={{ padding: '8px 10px', textAlign: 'left', color: 'var(--text-muted)', fontWeight: 600, whiteSpace: 'nowrap' }}>Recipient List</th>
+                                <th style={{ padding: '8px 10px', textAlign: 'left', color: 'var(--text-muted)', fontWeight: 600, whiteSpace: 'nowrap' }}>Scheduled At</th>
+                                <th style={{ padding: '8px 10px', textAlign: 'left', color: 'var(--text-muted)', fontWeight: 600 }}>Status</th>
+                                <th style={{ padding: '8px 10px', textAlign: 'center', color: 'var(--text-muted)', fontWeight: 600 }}>Att.</th>
+                                <th style={{ padding: '8px 10px', textAlign: 'left', color: 'var(--text-muted)', fontWeight: 600, whiteSpace: 'nowrap' }}>Sent At</th>
+                                <th style={{ padding: '8px 10px', textAlign: 'center', color: 'var(--text-muted)', fontWeight: 600 }}>Opens</th>
+                                <th style={{ padding: '8px 10px', textAlign: 'left', color: 'var(--text-muted)', fontWeight: 600 }}>Actions</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {ixVisible.map((e, i) => {
+                                const isSel = ixSelected.has(e.id)
+                                return (
+                                  <tr key={e.id} style={{ background: isSel ? 'rgba(99,102,241,0.06)' : i % 2 === 0 ? 'transparent' : 'rgba(0,0,0,0.015)', borderBottom: '1px solid var(--border)' }}>
+                                    <td style={{ padding: '7px 12px' }}>
+                                      <input type="checkbox" checked={isSel} onChange={() => toggleRow(ixGroup.key, e.id)} />
+                                    </td>
+                                    <td style={{ padding: '7px 10px', fontFamily: 'monospace', color: 'var(--text-muted)', maxWidth: 200 }}>
+                                      <span style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 12 }}>
+                                        {e.recipient.email}
+                                        {e.recipient.name && <span style={{ color: 'var(--text-muted)', fontFamily: 'sans-serif', marginLeft: 4, fontSize: 11 }}>({e.recipient.name})</span>}
+                                      </span>
+                                    </td>
+                                    <td style={{ padding: '7px 10px' }}>
+                                      {e.recipient.recipientList
+                                        ? <span style={{ fontSize: 10, padding: '2px 6px', borderRadius: 4, background: 'rgba(99,102,241,0.1)', color: 'var(--accent)' }}>📋 {e.recipient.recipientList.name}</span>
+                                        : <span style={{ color: 'var(--text-muted)' }}>—</span>}
+                                    </td>
+                                    <td style={{ padding: '7px 10px', whiteSpace: 'nowrap', color: 'var(--text-muted)', fontSize: 11 }}>{fmtDT(e.scheduledAt)}</td>
+                                    <td style={{ padding: '7px 10px' }}><StatusBadge status={e.status} /></td>
+                                    <td style={{ padding: '7px 10px', textAlign: 'center', color: 'var(--text-muted)' }}>{e.attempts}</td>
+                                    <td style={{ padding: '7px 10px', whiteSpace: 'nowrap', color: 'var(--text-muted)', fontSize: 11 }}>
+                                      {e.sentAt ? fmtTime(e.sentAt) : '—'}
+                                    </td>
+                                    <td style={{ padding: '7px 10px', textAlign: 'center' }}>
+                                      {e.status === 'Sent'
+                                        ? e.openCount > 0
+                                          ? <span style={{ color: '#10b981', fontWeight: 700, cursor: 'help' }} title={`First opened: ${e.openedAt ? new Date(e.openedAt).toLocaleString('en-IN') : ''}`}>👁 {e.openCount}</span>
+                                          : <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>—</span>
+                                        : <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>—</span>}
+                                    </td>
+                                    <td style={{ padding: '7px 10px' }}>
+                                      <div style={{ display: 'flex', gap: 4 }}>
+                                        <button className="btn btn-ghost btn-sm" style={{ fontSize: 11 }} onClick={() => onView(e)}>View</button>
+                                        {e.status === 'Sent' && (
+                                          <button className="btn btn-ghost btn-sm" style={{ fontSize: 10, color: 'var(--text-muted)', border: '1px dashed var(--border)' }} title="Simulate open" onClick={() => onSimOpen(e.id)}>👁</button>
+                                        )}
+                                        {e.status === 'Failed' && (
+                                          <button className="btn btn-sm" style={{ fontSize: 11, background: '#10b981', color: '#fff' }} onClick={() => onRetry(e.id)}>Retry</button>
+                                        )}
+                                        {['Scheduled', 'Processing'].includes(e.status) && (
+                                          <button className="btn btn-sm" style={{ fontSize: 11, background: '#ef4444', color: '#fff' }} onClick={() => onCancel(e.id)}>Cancel</button>
+                                        )}
+                                        <button className="btn btn-ghost btn-sm" style={{ fontSize: 10, color: '#ef4444', border: '1px solid #fca5a5' }} title="Delete" onClick={() => onDelete(e.id, e.status)}>🗑</button>
+                                      </div>
+                                    </td>
+                                  </tr>
+                                )
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
             </div>
           )}
 
@@ -500,6 +697,7 @@ export default function QueuePage() {
 
   // Which plan is expanded
   const [expandedId, setExpandedId] = useState<string | null>(null)
+  const [refreshTick, setRefreshTick] = useState(0)
 
   const fetchPlans = useCallback(async () => {
     const params = new URLSearchParams()
@@ -512,6 +710,7 @@ export default function QueuePage() {
     setPlans(Array.isArray(pd) ? pd : [])
     setClients(Array.isArray(cl) ? cl : [])
     setLoading(false)
+    setRefreshTick(t => t + 1)
   }, [filterClient])
 
   useEffect(() => { fetchPlans() }, [fetchPlans])
@@ -704,6 +903,7 @@ export default function QueuePage() {
                 key={plan.id}
                 plan={plan}
                 expanded={expandedId === plan.id}
+                refreshTick={refreshTick}
                 onToggle={() => setExpandedId(expandedId === plan.id ? null : plan.id)}
                 onCancel={cancel}
                 onRetry={retry}

@@ -3,19 +3,43 @@ import { useState, useEffect, useCallback, useMemo } from 'react'
 import { useToast } from '@/components/ToastProvider'
 import { useSearchParams } from 'next/navigation'
 import { Suspense } from 'react'
+import RichTextEditor from '@/components/RichTextEditor'
 
 interface Client { id: string; name: string }
 interface Group { id: string; name: string; clientId: string; client: { name: string }; _count: { inboxes: number } }
-interface Inbox { id: string; email: string; clientId: string; groupId?: string; provider: string; connectionStatus: string; status: string; isDemo: boolean; lastChecked?: string; oauthTokenJson?: string | null; group?: { name: string }; signature?: string }
+interface TeamMember { id: string; name: string; role?: string | null; status: string }
+interface MessageSet { id: string; name: string; subject: string; replyTo?: string | null; message: string }
+interface Inbox {
+  id: string
+  email: string
+  clientId: string
+  groupId?: string
+  teamMemberId?: string | null
+  defaultMessageSetId?: string | null
+  provider: string
+  connectionStatus: string
+  status: string
+  isDemo: boolean
+  lastChecked?: string
+  oauthTokenJson?: string | null
+  group?: { name: string }
+  teamMember?: { id: string; name: string; role?: string | null } | null
+  defaultMessageSet?: MessageSet | null
+  signature?: string
+}
 
 // ── Bulk Import Modal ─────────────────────────────────────────────────────────
-function BulkImportModal({ clients, onClose, onSave }: {
+function BulkImportModal({ clients, teamMembers, messageSets, onClose, onSave }: {
   clients: Client[]
+  teamMembers: TeamMember[]
+  messageSets: MessageSet[]
   onClose: () => void
   onSave: () => void
 }) {
   const { toast } = useToast()
   const [clientId, setClientId] = useState('')
+  const [teamMemberId, setTeamMemberId] = useState('')
+  const [defaultMessageSetId, setDefaultMessageSetId] = useState('')
   const [provider, setProvider] = useState('demo')
   const [rawEmails, setRawEmails] = useState('')
   const [saving, setSaving] = useState(false)
@@ -40,7 +64,11 @@ function BulkImportModal({ clients, onClose, onSave }: {
       const res = await fetch('/api/inboxes/bulk', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ inboxes }),
+        body: JSON.stringify({
+          inboxes,
+          teamMemberId: teamMemberId || null,
+          defaultMessageSetId: defaultMessageSetId || null,
+        }),
       })
       const data = await res.json()
       if (!res.ok) { toast(data.error || 'Import failed', 'error'); return }
@@ -59,19 +87,37 @@ function BulkImportModal({ clients, onClose, onSave }: {
           <button className="btn btn-ghost" onClick={onClose}>✕</button>
         </div>
         <div className="modal-body">
-          <div className="form-group" style={{ marginBottom: 16 }}>
-            <label className="form-label">Client *</label>
-            <select className="form-select" value={clientId} onChange={e => setClientId(e.target.value)}>
-              <option value="">Select client...</option>
-              {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-            </select>
+          <div className="two-col" style={{ marginBottom: 12 }}>
+            <div className="form-group" style={{ marginBottom: 0 }}>
+              <label className="form-label">Client *</label>
+              <select className="form-select" value={clientId} onChange={e => setClientId(e.target.value)}>
+                <option value="">Select client...</option>
+                {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </div>
+            <div className="form-group" style={{ marginBottom: 0 }}>
+              <label className="form-label">Provider</label>
+              <select className="form-select" value={provider} onChange={e => setProvider(e.target.value)}>
+                <option value="demo">Demo (no real emails)</option>
+                <option value="gmail">Gmail OAuth (each must be connected after)</option>
+              </select>
+            </div>
           </div>
-          <div className="form-group" style={{ marginBottom: 16 }}>
-            <label className="form-label">Provider</label>
-            <select className="form-select" style={{ maxWidth: 200 }} value={provider} onChange={e => setProvider(e.target.value)}>
-              <option value="demo">Demo (no real emails)</option>
-              <option value="gmail">Gmail OAuth (each must be connected after)</option>
-            </select>
+          <div className="two-col" style={{ marginBottom: 14 }}>
+            <div className="form-group" style={{ marginBottom: 0 }}>
+              <label className="form-label">Team Member (optional)</label>
+              <select className="form-select" value={teamMemberId} onChange={e => setTeamMemberId(e.target.value)}>
+                <option value="">Unassigned</option>
+                {teamMembers.map(tm => <option key={tm.id} value={tm.id}>{tm.name}</option>)}
+              </select>
+            </div>
+            <div className="form-group" style={{ marginBottom: 0 }}>
+              <label className="form-label">Default Mail Content (optional)</label>
+              <select className="form-select" value={defaultMessageSetId} onChange={e => setDefaultMessageSetId(e.target.value)}>
+                <option value="">None (assign later)</option>
+                {messageSets.map(ms => <option key={ms.id} value={ms.id}>{ms.name}</option>)}
+              </select>
+            </div>
           </div>
           <div className="info-box" style={{ marginBottom: 16 }}>
             💡 Groups are assigned from the <strong>Groups</strong> tab after import.
@@ -121,31 +167,64 @@ function BulkImportModal({ clients, onClose, onSave }: {
   )
 }
 
-function InboxModal({ inbox, clients, onClose, onSave }: {
+function InboxModal({ inbox, clients, teamMembers, messageSets, onClose, onSave }: {
   inbox: Partial<Inbox> | null
   clients: Client[]
+  teamMembers: TeamMember[]
+  messageSets: MessageSet[]
   onClose: () => void
   onSave: () => void
 }) {
   const { toast } = useToast()
+  const isLinkedWriteSet = Boolean(
+    inbox?.email && inbox?.defaultMessageSet?.name === `${inbox.email} — Content`
+  )
+  const initialMode: 'write' | 'library' =
+    inbox?.defaultMessageSetId && !isLinkedWriteSet ? 'library' : 'write'
+
   const [form, setForm] = useState({
     email: inbox?.email || '',
     clientId: inbox?.clientId || '',
+    teamMemberId: inbox?.teamMemberId || '',
     provider: inbox?.provider || 'demo',
     isDemo: inbox?.isDemo ?? true,
     signature: inbox?.signature || '',
   })
+  const [contentMode, setContentMode] = useState<'write' | 'library'>(initialMode)
+  const [defaultMessageSetId, setDefaultMessageSetId] = useState(inbox?.defaultMessageSetId || '')
+  const [contentSubject, setContentSubject] = useState(
+    isLinkedWriteSet ? (inbox?.defaultMessageSet?.subject || '') : ''
+  )
+  const [contentReplyTo, setContentReplyTo] = useState(
+    isLinkedWriteSet ? (inbox?.defaultMessageSet?.replyTo || '') : ''
+  )
+  const [contentMessage, setContentMessage] = useState(
+    isLinkedWriteSet ? (inbox?.defaultMessageSet?.message || '') : ''
+  )
   const [saving, setSaving] = useState(false)
   const [sigPreview, setSigPreview] = useState(false)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (contentMode === 'write' && ((contentSubject.trim() && !contentMessage.trim()) || (!contentSubject.trim() && contentMessage.trim()))) {
+      toast('Provide both Subject and Message Body when writing inbox content (or clear both)', 'error')
+      return
+    }
     setSaving(true)
     try {
+      const payload = {
+        ...form,
+        teamMemberId: form.teamMemberId || null,
+        contentMode,
+        defaultMessageSetId: contentMode === 'library' ? (defaultMessageSetId || null) : undefined,
+        contentSubject: contentMode === 'write' ? contentSubject : undefined,
+        contentReplyTo: contentMode === 'write' ? contentReplyTo : undefined,
+        contentMessage: contentMode === 'write' ? contentMessage : undefined,
+      }
       const res = await fetch(inbox?.id ? `/api/inboxes/${inbox.id}` : '/api/inboxes', {
         method: inbox?.id ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...form }),
+        body: JSON.stringify(payload),
       })
       if (!res.ok) { const err = await res.json(); toast(err.error || 'Save failed', 'error'); return }
       if (!inbox?.id && form.provider === 'gmail') {
@@ -162,22 +241,31 @@ function InboxModal({ inbox, clients, onClose, onSave }: {
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal" onClick={e => e.stopPropagation()}>
+      <div className="modal modal-lg" onClick={e => e.stopPropagation()}>
         <div className="modal-header">
           <h2 className="modal-title">{inbox?.id ? 'Edit Inbox' : 'Add Inbox'}</h2>
           <button className="btn btn-ghost" onClick={onClose}>✕</button>
         </div>
         <form onSubmit={handleSubmit}>
           <div className="modal-body">
-            <div className="form-group">
-              <label className="form-label">Email Address *</label>
-              <input className="form-input" required type="email" value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} placeholder="sender@gmail.com" disabled={!!inbox?.id} />
+            <div className="two-col">
+              <div className="form-group">
+                <label className="form-label">Email Address *</label>
+                <input className="form-input" required type="email" value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} placeholder="sender@gmail.com" disabled={!!inbox?.id} />
+              </div>
+              <div className="form-group">
+                <label className="form-label">Client *</label>
+                <select className="form-select" required value={form.clientId} onChange={e => setForm({ ...form, clientId: e.target.value })}>
+                  <option value="">Select client...</option>
+                  {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
+              </div>
             </div>
             <div className="form-group">
-              <label className="form-label">Client *</label>
-              <select className="form-select" required value={form.clientId} onChange={e => setForm({ ...form, clientId: e.target.value })}>
-                <option value="">Select client...</option>
-                {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+              <label className="form-label">Team Member (Owner)</label>
+              <select className="form-select" value={form.teamMemberId} onChange={e => setForm({ ...form, teamMemberId: e.target.value })}>
+                <option value="">Unassigned</option>
+                {teamMembers.map(tm => <option key={tm.id} value={tm.id}>{tm.name}{tm.role ? ` (${tm.role})` : ''}</option>)}
               </select>
             </div>
             <div className="info-box" style={{ marginBottom: 8 }}>
@@ -205,7 +293,82 @@ function InboxModal({ inbox, clients, onClose, onSave }: {
                 🔐 After saving, you&apos;ll be redirected to Google to authorize this inbox instantly.
               </div>
             )}
-            <div className="form-group" style={{ marginTop: 8 }}>
+
+            {/* Inbox Mail Content (optional) */}
+            <div style={{ marginTop: 14, padding: 14, borderRadius: 10, border: '1px solid var(--border)', background: 'var(--bg-secondary, rgba(99,102,241,0.03))' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10, gap: 8, flexWrap: 'wrap' }}>
+                <label className="form-label" style={{ marginBottom: 0 }}>Inbox Mail Content (optional)</label>
+                <div style={{ display: 'flex', gap: 4 }}>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${contentMode === 'write' ? 'btn-primary' : 'btn-secondary'}`}
+                    onClick={() => setContentMode('write')}
+                  >
+                    ✏ Write Content
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${contentMode === 'library' ? 'btn-primary' : 'btn-secondary'}`}
+                    onClick={() => setContentMode('library')}
+                  >
+                    📚 Pick from Library
+                  </button>
+                </div>
+              </div>
+
+              {contentMode === 'write' ? (
+                <>
+                  <div className="two-col" style={{ marginBottom: 10 }}>
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label">Subject</label>
+                      <input
+                        className="form-input"
+                        value={contentSubject}
+                        onChange={e => setContentSubject(e.target.value)}
+                        placeholder="Email subject (supports {{name}})"
+                      />
+                    </div>
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label">Reply-To (optional)</label>
+                      <input
+                        className="form-input"
+                        type="email"
+                        value={contentReplyTo}
+                        onChange={e => setContentReplyTo(e.target.value)}
+                        placeholder="reply@example.com"
+                      />
+                    </div>
+                  </div>
+                  <div className="form-group" style={{ marginBottom: 0 }}>
+                    <label className="form-label">Message Body</label>
+                    <RichTextEditor
+                      value={contentMessage}
+                      onChange={setContentMessage}
+                      placeholder="Write the email body for this inbox (supports {{name}} and {{email}})..."
+                      minHeight={170}
+                    />
+                  </div>
+                </>
+              ) : (
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Content Library Set</label>
+                  <select
+                    className="form-select"
+                    value={defaultMessageSetId}
+                    onChange={e => setDefaultMessageSetId(e.target.value)}
+                  >
+                    <option value="">(None — no assigned content)</option>
+                    {messageSets.map(ms => (
+                      <option key={ms.id} value={ms.id}>
+                        {ms.name} — {ms.subject}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
+
+            <div className="form-group" style={{ marginTop: 12 }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
                 <label className="form-label" style={{ marginBottom: 0 }}>Email Signature (HTML)</label>
                 <button type="button" onClick={() => setSigPreview(p => !p)}
@@ -310,6 +473,12 @@ function InboxBoxCard({ ix, clients, onEdit, onDemoConnect, onDisconnect, onDele
           border: `1px solid ${ix.provider === 'gmail' ? 'rgba(59,130,246,0.25)' : 'rgba(245,158,11,0.25)'}`,
           fontWeight: 600,
         }}>{ix.provider === 'gmail' ? 'Gmail' : 'Demo'}</span>
+        {ix.teamMember && (
+          <span className="badge badge-muted" style={{ fontSize: 10 }}>👤 {ix.teamMember.name}</span>
+        )}
+        {ix.defaultMessageSet && (
+          <span className="badge badge-accent" style={{ fontSize: 10 }} title={ix.defaultMessageSet.subject}>✉ {ix.defaultMessageSet.name}</span>
+        )}
         {ix.isDemo && <span className="badge badge-warning" style={{ fontSize: 10 }}>DEMO</span>}
         {ix.lastChecked && (
           <span style={{ fontSize: 10, color: 'var(--text-secondary)' }}>
@@ -349,11 +518,14 @@ function InboxesContent() {
   const [inboxes, setInboxes] = useState<Inbox[]>([])
   const [clients, setClients] = useState<Client[]>([])
   const [groups, setGroups] = useState<Group[]>([])
+  const [teamMembers, setTeamMembers] = useState<TeamMember[]>([])
+  const [messageSets, setMessageSets] = useState<MessageSet[]>([])
   const [loading, setLoading] = useState(true)
   const [modal, setModal] = useState<Partial<Inbox> | null | false>(false)
   const [showBulkModal, setShowBulkModal] = useState(false)
   const [filterClient, setFilterClient] = useState('')
   const [filterGroup, setFilterGroup] = useState('')
+  const [filterTeamMember, setFilterTeamMember] = useState('')
   const [viewMode, setViewMode] = useState<'list' | 'group' | 'client'>('list')
   const [expandedSections, setExpandedSections] = useState<Set<string>>(new Set())
   const [verifying, setVerifying] = useState(false)
@@ -367,14 +539,18 @@ function InboxesContent() {
   }, [searchParams, toast])
 
   const fetchAll = useCallback(async () => {
-    const [ix, cl, gr] = await Promise.all([
+    const [ix, cl, gr, tm, ms] = await Promise.all([
       fetch('/api/inboxes').then(r => r.json()),
       fetch('/api/clients').then(r => r.json()),
       fetch('/api/groups').then(r => r.json()),
+      fetch('/api/teams').then(r => r.json()),
+      fetch('/api/message-sets').then(r => r.json()),
     ])
     setInboxes(Array.isArray(ix) ? ix : [])
     setClients(Array.isArray(cl) ? cl : [])
     setGroups(Array.isArray(gr) ? gr : [])
+    setTeamMembers(Array.isArray(tm) ? tm : [])
+    setMessageSets(Array.isArray(ms) ? ms : [])
     setLoading(false)
   }, [])
 
@@ -437,6 +613,8 @@ function InboxesContent() {
   const filtered = inboxes.filter(i => {
     if (filterClient && i.clientId !== filterClient) return false
     if (filterGroup && i.groupId !== filterGroup) return false
+    if (filterTeamMember === '__unassigned__' && i.teamMemberId) return false
+    if (filterTeamMember && filterTeamMember !== '__unassigned__' && i.teamMemberId !== filterTeamMember) return false
     return true
   })
 
@@ -501,8 +679,13 @@ function InboxesContent() {
             <option value="">All groups</option>
             {filterableGroups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
           </select>
-          {(filterClient || filterGroup) && (
-            <button className="btn btn-ghost btn-sm" onClick={() => { setFilterClient(''); setFilterGroup('') }}>Clear</button>
+          <select className="form-select" style={{ maxWidth: 180 }} value={filterTeamMember} onChange={e => setFilterTeamMember(e.target.value)}>
+            <option value="">All team members</option>
+            <option value="__unassigned__">Unassigned</option>
+            {teamMembers.map(tm => <option key={tm.id} value={tm.id}>{tm.name}</option>)}
+          </select>
+          {(filterClient || filterGroup || filterTeamMember) && (
+            <button className="btn btn-ghost btn-sm" onClick={() => { setFilterClient(''); setFilterGroup(''); setFilterTeamMember('') }}>Clear</button>
           )}
           <span className="text-muted text-sm" style={{ marginLeft: 4 }}>
             {filtered.length} inbox{filtered.length !== 1 ? 'es' : ''}
@@ -585,6 +768,8 @@ function InboxesContent() {
                       <th>Email</th>
                       <th>Client</th>
                       <th>Group</th>
+                      <th>Team</th>
+                      <th>Content</th>
                       <th>Provider</th>
                       <th>Connection</th>
                       <th>Status</th>
@@ -594,7 +779,7 @@ function InboxesContent() {
                   </thead>
                   <tbody>
                     {filtered.length === 0 ? (
-                      <tr><td colSpan={8} className="text-center text-muted" style={{ padding: 32 }}>No inboxes found</td></tr>
+                      <tr><td colSpan={10} className="text-center text-muted" style={{ padding: 32 }}>No inboxes found</td></tr>
                     ) : filtered.map(ix => {
                       const client = clients.find(c => c.id === ix.clientId)
                       return (
@@ -605,6 +790,12 @@ function InboxesContent() {
                           </td>
                           <td className="td-muted">{client?.name || '—'}</td>
                           <td className="td-muted">{ix.group?.name || '—'}</td>
+                          <td className="td-muted">{ix.teamMember?.name || '—'}</td>
+                          <td className="td-muted text-sm">
+                            {ix.defaultMessageSet ? (
+                              <span title={ix.defaultMessageSet.subject}>{ix.defaultMessageSet.name}</span>
+                            ) : '—'}
+                          </td>
                           <td className="td-muted" style={{ textTransform: 'capitalize' }}>{ix.provider}</td>
                           <td><span className={`badge ${statusClass(ix.connectionStatus)}`}>{statusLabel(ix.connectionStatus)}</span></td>
                           <td><span className={`badge ${ix.status === 'active' ? 'badge-success' : 'badge-muted'}`}>{ix.status}</span></td>
@@ -773,10 +964,23 @@ function InboxesContent() {
       </div>
 
       {modal !== false && (
-        <InboxModal inbox={modal} clients={clients} onClose={() => setModal(false)} onSave={fetchAll} />
+        <InboxModal
+          inbox={modal}
+          clients={clients}
+          teamMembers={teamMembers}
+          messageSets={messageSets}
+          onClose={() => setModal(false)}
+          onSave={fetchAll}
+        />
       )}
       {showBulkModal && (
-        <BulkImportModal clients={clients} onClose={() => setShowBulkModal(false)} onSave={fetchAll} />
+        <BulkImportModal
+          clients={clients}
+          teamMembers={teamMembers}
+          messageSets={messageSets}
+          onClose={() => setShowBulkModal(false)}
+          onSave={fetchAll}
+        />
       )}
     </>
   )

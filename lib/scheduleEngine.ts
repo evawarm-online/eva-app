@@ -20,6 +20,7 @@ export interface SlotConfig {
 export interface InboxEntry {
   id: string
   email: string
+  defaultMessageSetId?: string | null
 }
 
 export interface RecipientEntry {
@@ -135,17 +136,21 @@ export function generateScheduleJobs(
       let jobSeq = 0 // sequential index within this slot for time offset
 
       for (let ii = 0; ii < inboxes.length; ii++) {
+        const inbox = inboxes[ii]
+        const resolvedMsgSetId =
+          slot.messageSetId ||
+          (defaultMsgSetId === '__inbox__' ? inbox.defaultMessageSetId || '' : defaultMsgSetId)
         for (let ri = 0; ri < recipients.length; ri++) {
           const scheduledAt = new Date(baseUtc.getTime() + jobSeq * intervalMs)
           jobs.push({
             slotIndex: si,
             slotId: slot.slotId,
             jobIndex: jobs.length,
-            inboxId: inboxes[ii].id,
-            inboxEmail: inboxes[ii].email,
+            inboxId: inbox.id,
+            inboxEmail: inbox.email,
             recipientId: recipients[ri].id,
             recipientEmail: recipients[ri].email,
-            messageSetId: msgSetId,
+            messageSetId: resolvedMsgSetId,
             scheduledAt: scheduledAt.toISOString(),
           })
           jobSeq++
@@ -172,6 +177,9 @@ export function generateScheduleJobs(
       const inbox = inboxes[inboxIndex % inboxes.length]
       const recipient = recipients[recipientIndex]
       const scheduledAt = new Date(baseUtc.getTime() + ji * intervalMs)
+      const resolvedMsgSetId =
+        slot.messageSetId ||
+        (defaultMsgSetId === '__inbox__' ? inbox.defaultMessageSetId || '' : defaultMsgSetId)
 
       jobs.push({
         slotIndex: si,
@@ -181,7 +189,7 @@ export function generateScheduleJobs(
         inboxEmail: inbox.email,
         recipientId: recipient.id,
         recipientEmail: recipient.email,
-        messageSetId: msgSetId,
+        messageSetId: resolvedMsgSetId,
         scheduledAt: scheduledAt.toISOString(),
       })
 

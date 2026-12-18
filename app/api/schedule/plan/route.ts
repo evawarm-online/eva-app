@@ -23,6 +23,7 @@ export async function POST(req: Request) {
       sendMode,
     } = body
     const mode: SendMode = sendMode === 'broadcast' ? 'broadcast' : 'roundrobin'
+    const effectiveMessageSetId = messageSetId || '__inbox__'
 
     // Validation
     if (!planName?.trim()) return NextResponse.json({ error: 'Plan name is required' }, { status: 400 })
@@ -30,7 +31,6 @@ export async function POST(req: Request) {
     if (!groupId) return NextResponse.json({ error: 'Group is required' }, { status: 400 })
     if (!inboxIds?.length) return NextResponse.json({ error: 'At least one sender inbox is required' }, { status: 400 })
     if (!recipientIds?.length && !recipientListIds?.length) return NextResponse.json({ error: 'At least one recipient or recipient list is required' }, { status: 400 })
-    if (!messageSetId) return NextResponse.json({ error: 'Message set is required' }, { status: 400 })
     if (!slots?.length) return NextResponse.json({ error: 'At least one schedule slot is required' }, { status: 400 })
 
     const tz = timezone || 'Asia/Kolkata'
@@ -52,6 +52,14 @@ export async function POST(req: Request) {
       return NextResponse.json({
         error: `Cannot schedule: ${disconnected.map(i => i.email).join(', ')} are disconnected or inactive.`
       }, { status: 400 })
+    }
+    if (effectiveMessageSetId === '__inbox__') {
+      const missingContent = inboxes.filter(i => !i.defaultMessageSetId)
+      if (missingContent.length > 0) {
+        return NextResponse.json({
+          error: `Cannot schedule: inbox(es) ${missingContent.map(i => i.email).join(', ')} have no assigned content. Assign mail content in Inboxes first.`
+        }, { status: 400 })
+      }
     }
 
     // Resolve recipients: from explicit IDs + from lists (de-duped)
@@ -89,12 +97,15 @@ export async function POST(req: Request) {
     }
 
     // Generate jobs deterministically
-    const inboxEntries = inboxes.map(i => ({ id: i.id, email: i.email }))
+    const inboxEntries = inboxes.map(i => ({ id: i.id, email: i.email, defaultMessageSetId: i.defaultMessageSetId }))
     const recipientEntries = recipients.map(r => ({ id: r.id, email: r.email }))
-    const jobs = generateScheduleJobs(slots, inboxEntries, recipientEntries, messageSetId, tz, mode)
+    const jobs = generateScheduleJobs(slots, inboxEntries, recipientEntries, effectiveMessageSetId, tz, mode)
 
     if (jobs.length === 0) {
       return NextResponse.json({ error: 'No email jobs were generated.' }, { status: 400 })
+    }
+    if (jobs.some(j => !j.messageSetId)) {
+      return NextResponse.json({ error: 'One or more selected inboxes have no assigned mail content.' }, { status: 400 })
     }
 
     // NOTE: prisma.$transaction() (both array and async forms) are incompatible with

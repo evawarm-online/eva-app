@@ -11,25 +11,30 @@ function isHtml(str: string): boolean {
   return /<[a-z][\s\S]*>/i.test(str)
 }
 
-export function buildHtmlBody(message: string, scheduledEmailId: string): string {
+function formatFragment(content: string): string {
+  if (isHtml(content)) return content
+  return content
+    .split(/\n\n+/)
+    .map(para => {
+      const lines = para
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/\n/g, '<br>')
+      return `<p style="margin:0 0 14px 0;text-align:left;">${lines}</p>`
+    })
+    .join('')
+}
+
+export function buildHtmlBody(message: string, scheduledEmailId: string, signature?: string): string {
   const baseUrl = process.env.APP_BASE_URL || 'http://localhost:3000'
   const trackingUrl = `${baseUrl}/api/track/open/${scheduledEmailId}`
 
-  // If content is already HTML (from rich text editor), use it directly.
-  // Otherwise treat as plain text: escape special chars, convert newlines to <p> tags.
-  const htmlBody = isHtml(message)
-    ? message
-    : message
-        .split(/\n\n+/)
-        .map(para => {
-          const lines = para
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/\n/g, '<br>')
-          return `<p style="margin:0 0 14px 0;text-align:left;">${lines}</p>`
-        })
-        .join('')
+  const htmlBody = formatFragment(message)
+  const cleanSig = signature?.trim()
+  const signatureHtml = cleanSig
+    ? `<div style="margin-top:24px;padding-top:14px;border-top:1px solid #e5e7eb;font-size:13.5px;color:#4b5563;">${formatFragment(cleanSig)}</div>`
+    : ''
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -51,6 +56,7 @@ export function buildHtmlBody(message: string, scheduledEmailId: string): string
           max-width: 600px;
         ">
           ${htmlBody}
+          ${signatureHtml}
         </div>
         <!-- Tracking pixel -->
         <img src="${trackingUrl}" width="1" height="1" border="0" alt=""

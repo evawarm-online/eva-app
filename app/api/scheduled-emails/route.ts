@@ -12,18 +12,22 @@ export async function GET(req: Request) {
     const senderSearch    = searchParams.get('sender')?.trim()    // inbox email search
     const recipientSearch = searchParams.get('recipient')?.trim() // recipient email search
     const planSearch      = searchParams.get('plan')?.trim()      // plan name search
+    const schedulePlanId  = searchParams.get('schedulePlanId')?.trim()
+    const inboxId         = searchParams.get('inboxId')?.trim()
     const listId          = searchParams.get('listId')?.trim()    // recipient list filter
     const page  = parseInt(searchParams.get('page')  || '1')
     const limit = parseInt(searchParams.get('limit') || '50')
 
     const where: Record<string, unknown> = {}
-    if (clientId) where.clientId = clientId
-    if (status)   where.status   = status
+    if (clientId)       where.clientId       = clientId
+    if (status)         where.status         = status
+    if (schedulePlanId) where.schedulePlanId = schedulePlanId
+    if (inboxId)        where.inboxId        = inboxId
 
     // Sender / recipient / plan filters use nested relation filters
     if (senderSearch)    where.inbox       = { email: { contains: senderSearch,    mode: 'insensitive' } }
     if (recipientSearch) where.recipient   = { email: { contains: recipientSearch, mode: 'insensitive' } }
-    if (planSearch)      where.schedulePlan = { name: { contains: planSearch,      mode: 'insensitive' } }
+    if (planSearch && !schedulePlanId) where.schedulePlan = { name: { contains: planSearch, mode: 'insensitive' } }
     if (listId)          where.recipient   = { recipientListId: listId }
 
     if (archiveMonth) {
@@ -45,11 +49,11 @@ export async function GET(req: Request) {
       prisma.scheduledEmail.findMany({
         where,
         include: {
-          inbox:        { select: { email: true } },
-          recipient:    { select: { email: true, name: true, recipientList: { select: { name: true } } } },
+          inbox:        { select: { id: true, email: true, connectionStatus: true, provider: true } },
+          recipient:    { select: { email: true, name: true, recipientList: { select: { id: true, name: true, description: true } } } },
           messageSet:   { select: { name: true, subject: true } },
           group:        { select: { name: true } },
-          schedulePlan: { select: { name: true } },
+          schedulePlan: { select: { id: true, name: true } },
         },
         orderBy: { scheduledAt: 'desc' },
         skip: (page - 1) * limit,

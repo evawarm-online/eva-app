@@ -12,25 +12,42 @@ function getOAuth2Client() {
 
 // GET /api/auth/callback/google?code=...&state=inboxId
 // Google redirects here after user authorizes
+function parseOAuthState(rawState: string | null): { inboxId: string; returnTo: string } {
+  if (!rawState) return { inboxId: '', returnTo: '/inboxes' }
+  if (rawState.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(rawState) as { inboxId?: string; returnTo?: string }
+      const rt = parsed.returnTo && parsed.returnTo.startsWith('/') && !parsed.returnTo.startsWith('//')
+        ? parsed.returnTo
+        : '/inboxes'
+      return { inboxId: parsed.inboxId || '', returnTo: rt }
+    } catch {
+      return { inboxId: rawState, returnTo: '/inboxes' }
+    }
+  }
+  return { inboxId: rawState, returnTo: '/inboxes' }
+}
+
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url)
   const code = searchParams.get('code')
-  const inboxId = searchParams.get('state')
+  const { inboxId, returnTo } = parseOAuthState(searchParams.get('state'))
   const error = searchParams.get('error')
 
   // Use NEXTAUTH_URL (set to the public Render URL in production) for redirects.
   // req.url base resolves to Render's internal localhost:10000, so we must NOT use it.
   // APP_BASE_URL is a dev localtunnel override; NEXTAUTH_URL is the canonical public URL.
   const baseUrl = (process.env.NEXTAUTH_URL || process.env.APP_BASE_URL || 'http://localhost:3000').replace(/\/$/, '')
+  const targetUrl = `${baseUrl}${returnTo}`
 
   if (error) {
     return NextResponse.redirect(
-      `${baseUrl}/inboxes?error=${encodeURIComponent('Google OAuth denied: ' + error)}`
+      `${targetUrl}?error=${encodeURIComponent('Google OAuth denied: ' + error)}`
     )
   }
 
   if (!code) {
-    return NextResponse.redirect(`${baseUrl}/inboxes?error=No+authorization+code+received`)
+    return NextResponse.redirect(`${targetUrl}?error=No+authorization+code+received`)
   }
 
   try {
@@ -55,7 +72,7 @@ export async function GET(req: Request) {
           },
         })
         return NextResponse.redirect(
-          `${baseUrl}/inboxes?error=${encodeURIComponent(`No refresh token received for ${gmailEmail}. Please try reconnecting — click "Connect Gmail" again and accept all permissions.`)}`
+          `${targetUrl}?error=${encodeURIComponent(`No refresh token received for ${gmailEmail}. Please try reconnecting — click "Connect Gmail" again and accept all permissions.`)}`
         )
       }
 
@@ -64,7 +81,7 @@ export async function GET(req: Request) {
       if (inbox) {
         if (inbox.email !== gmailEmail) {
           return NextResponse.redirect(
-            `${baseUrl}/inboxes?error=${encodeURIComponent(`Email mismatch: authorized ${gmailEmail} but inbox is ${inbox.email}`)}`
+            `${targetUrl}?error=${encodeURIComponent(`Email mismatch: authorized ${gmailEmail} but inbox is ${inbox.email}`)}`
           )
         }
         await prisma.inbox.update({
@@ -82,12 +99,12 @@ export async function GET(req: Request) {
       }
     }
 
-    return NextResponse.redirect(`${baseUrl}/inboxes?success=Gmail+connected+successfully`)
+    return NextResponse.redirect(`${targetUrl}?success=Gmail+connected+successfully`)
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err)
     console.error('OAuth callback error:', message)
     return NextResponse.redirect(
-      `${baseUrl}/inboxes?error=${encodeURIComponent('OAuth error: ' + message)}`
+      `${targetUrl}?error=${encodeURIComponent('OAuth error: ' + message)}`
     )
   }
 }

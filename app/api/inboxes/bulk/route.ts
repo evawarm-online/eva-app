@@ -9,11 +9,15 @@ import { prisma } from '@/lib/prisma'
 export async function POST(req: Request) {
   try {
     const body = await req.json()
-    const { inboxes } = body as {
+    const { inboxes, teamMemberId: defaultTeamMemberId, defaultMessageSetId: defaultMsgSetId } = body as {
+      teamMemberId?: string | null
+      defaultMessageSetId?: string | null
       inboxes: Array<{
         email: string
         clientId: string
         groupId?: string
+        teamMemberId?: string | null
+        defaultMessageSetId?: string | null
         provider?: string
         isDemo?: boolean
       }>
@@ -48,6 +52,8 @@ export async function POST(req: Request) {
             email: inbox.email.trim().toLowerCase(),
             clientId: inbox.clientId,
             groupId: inbox.groupId || null,
+            teamMemberId: inbox.teamMemberId ?? defaultTeamMemberId ?? null,
+            defaultMessageSetId: inbox.defaultMessageSetId ?? defaultMsgSetId ?? null,
             provider,
             connectionStatus,
             isDemo: inbox.isDemo ?? provider === 'demo',

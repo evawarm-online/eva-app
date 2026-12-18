@@ -11,15 +11,22 @@ import { prisma } from '@/lib/prisma'
  *
  * Returns a summary: { checked, connected, disconnected, skipped }
  */
-export async function POST() {
+export async function POST(req: Request) {
   try {
     if (!process.env.GOOGLE_CLIENT_ID || !process.env.GOOGLE_CLIENT_SECRET) {
       return NextResponse.json({ error: 'Gmail OAuth not configured' }, { status: 503 })
     }
 
-    // Load all Gmail inboxes that have an OAuth token stored
+    const { searchParams } = new URL(req.url)
+    const teamMemberId = searchParams.get('teamMemberId')
+
+    // Load Gmail inboxes (optionally scoped to a team member) that have an OAuth token stored
     const gmailInboxes = await prisma.inbox.findMany({
-      where: { provider: 'gmail', oauthTokenJson: { not: null } },
+      where: {
+        provider: 'gmail',
+        oauthTokenJson: { not: null },
+        ...(teamMemberId ? { teamMemberId } : {}),
+      },
     })
 
     if (gmailInboxes.length === 0) {

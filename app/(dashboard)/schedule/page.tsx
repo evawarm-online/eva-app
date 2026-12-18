@@ -9,7 +9,15 @@ import type { SlotConfig } from '@/lib/scheduleEngine'
 // ── Types ───────────────────────────────────────────────────────────────────
 interface Client { id: string; name: string }
 interface Group  { id: string; name: string; clientId: string }
-interface Inbox  { id: string; email: string; clientId: string; groupId?: string; connectionStatus: string }
+interface Inbox {
+  id: string
+  email: string
+  clientId: string
+  groupId?: string
+  connectionStatus: string
+  defaultMessageSetId?: string | null
+  defaultMessageSet?: { id: string; name: string; subject: string } | null
+}
 interface MessageSet { id: string; name: string; subject: string; message: string; replyTo?: string }
 interface RecipientList {
   id: string
@@ -42,12 +50,13 @@ interface LocalSlot extends SlotConfig {
 
 interface CampaignRow {
   id: string
+  planId?: string
   planName: string
   clientId: string
   groupId: string
   inboxIds: string[]
   listIds: string[]
-  messageSetId: string
+  messageSetId?: string
   timezone: string
   slots: LocalSlot[]
   rowStatus: 'draft' | 'scheduling' | 'scheduled' | 'error'
@@ -70,11 +79,11 @@ function makeSlot(o: Partial<SlotConfig> = {}): LocalSlot {
 }
 
 function makeRow(): CampaignRow {
-  return { id: newRowId(), planName: '', clientId: '', groupId: '', inboxIds: [], listIds: [], messageSetId: '', timezone: 'Asia/Kolkata', slots: [], rowStatus: 'draft' }
+  return { id: newRowId(), planName: '', clientId: '', groupId: '', inboxIds: [], listIds: [], messageSetId: '__inbox__', timezone: 'Asia/Kolkata', slots: [], rowStatus: 'draft' }
 }
 
 function isReady(r: CampaignRow) {
-  return !!(r.clientId && r.groupId && r.inboxIds.length && r.listIds.length && r.messageSetId && r.slots.length && r.slots.every(s => s.scheduledDate && s.startTime))
+  return !!(r.clientId && r.groupId && r.inboxIds.length && r.listIds.length && r.slots.length && r.slots.every(s => s.scheduledDate && s.startTime))
 }
 
 const TIMEZONES = [
@@ -436,11 +445,30 @@ export default function SchedulePage() {
 
   const fetchLivePlans = useCallback(async () => {
     setLiveLoading(true)
-    const data = await fetch('/api/schedule/plans').then(r => r.json())
-    setLivePlans(Array.isArray(data) ? data : [])
+    const [activeData, archivedData] = await Promise.all([
+      fetch('/api/schedule/plans').then(r => r.json()).catch(() => []),
+      fetch('/api/scheduled-emails/by-plan?archived=true').then(r => r.json()).catch(() => []),
+    ])
+    setLivePlans(Array.isArray(activeData) ? activeData : [])
+
+    // Auto-remove completed/archived campaigns from Schedule Builder localStorage rows
+    const archivedIds = new Set(
+      (Array.isArray(archivedData) ? archivedData : []).map((p: { id: string }) => p.id)
+    )
+    if (archivedIds.size > 0) {
+      setCampaigns(prev => {
+        const next = prev.filter(r => !(r.rowStatus === 'scheduled' && r.planId && archivedIds.has(r.planId)))
+        if (next.length === prev.length) return prev
+        return next.length > 0 ? next : [makeRow()]
+      })
+    }
     setLiveLoading(false)
   }, [])
-  useEffect(() => { fetchLivePlans() }, [fetchLivePlans])
+  useEffect(() => {
+    fetchLivePlans()
+    const iv = setInterval(fetchLivePlans, 15000)
+    return () => clearInterval(iv)
+  }, [fetchLivePlans])
 
   // Persist campaigns to localStorage on every change
   useEffect(() => {
@@ -465,7 +493,7 @@ export default function SchedulePage() {
       if (idx === -1) return prev
       const src = prev[idx]
       const copy: CampaignRow = {
-        ...src, id: newRowId(),
+        ...src, id: newRowId(), planId: undefined,
         slots: src.slots.map(s => ({ ...s, _localId: newSlotId() })),
         rowStatus: 'draft', scheduledCount: undefined, slotsCreated: undefined, error: undefined,
         planName: src.planName ? `${src.planName} (copy)` : '',
@@ -518,13 +546,12 @@ export default function SchedulePage() {
             planName,
             clientId: row.clientId, groupId: row.groupId,
             inboxIds: row.inboxIds, recipientListIds: row.listIds,
-            messageSetId: row.messageSetId,
+            messageSetId: '__inbox__',
             timezone: row.timezone || globalTz,
             sendMode: 'broadcast',
             slots: row.slots.map(s => ({
               scheduledDate: s.scheduledDate, startTime: s.startTime,
               emailCount: s.emailCount, intervalMinutes: s.intervalMinutes,
-              messageSetId: s.messageSetId,
             })),
           }),
         })
@@ -532,7 +559,7 @@ export default function SchedulePage() {
         if (!res.ok) {
           setCampaigns(prev => prev.map(r => r.id === row.id ? { ...r, rowStatus: 'error', error: data.error || 'Failed' } : r))
         } else {
-          setCampaigns(prev => prev.map(r => r.id === row.id ? { ...r, rowStatus: 'scheduled', scheduledCount: data.created, slotsCreated: data.slotsCreated } : r))
+          setCampaigns(prev => prev.map(r => r.id === row.id ? { ...r, planId: data.planId, rowStatus: 'scheduled', scheduledCount: data.created, slotsCreated: data.slotsCreated } : r))
         }
       } catch {
         setCampaigns(prev => prev.map(r => r.id === row.id ? { ...r, rowStatus: 'error', error: 'Network error' } : r))
@@ -560,13 +587,12 @@ export default function SchedulePage() {
           planName,
           clientId: row.clientId, groupId: row.groupId,
           inboxIds: row.inboxIds, recipientListIds: row.listIds,
-          messageSetId: row.messageSetId,
+          messageSetId: '__inbox__',
           timezone: row.timezone || globalTz,
           sendMode: 'broadcast',
           slots: row.slots.map(s => ({
             scheduledDate: s.scheduledDate, startTime: s.startTime,
             emailCount: s.emailCount, intervalMinutes: s.intervalMinutes,
-            messageSetId: s.messageSetId,
           })),
         }),
       })
@@ -576,7 +602,7 @@ export default function SchedulePage() {
         setCampaigns(prev => prev.map(r => r.id === rowId ? { ...r, rowStatus: 'error', error: errMsg } : r))
         toast(errMsg, 'error')
       } else {
-        setCampaigns(prev => prev.map(r => r.id === rowId ? { ...r, rowStatus: 'scheduled', scheduledCount: data.created, slotsCreated: data.slotsCreated } : r))
+        setCampaigns(prev => prev.map(r => r.id === rowId ? { ...r, planId: data.planId, rowStatus: 'scheduled', scheduledCount: data.created, slotsCreated: data.slotsCreated } : r))
         toast('Send scheduled!', 'success')
       }
     } catch {
@@ -676,7 +702,6 @@ export default function SchedulePage() {
                   <th style={{ ...TH, minWidth: 130 }}>Sender Group</th>
                   <th style={{ ...TH, width: 95, textAlign: 'center' }}>Senders</th>
                   <th style={{ ...TH, width: 105, textAlign: 'center' }}>Rec. Lists</th>
-                  <th style={{ ...TH, minWidth: 150 }}>Content</th>
                   <th style={{ ...TH, width: 120, textAlign: 'center' }}>Schedule</th>
                   <th style={{ ...TH, width: 90, textAlign: 'center', borderRight: 'none' }}>Actions</th>
                 </tr>
@@ -761,16 +786,6 @@ export default function SchedulePage() {
                         {row.listIds.length > 0 && (
                           <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 2 }}>~{listRec}</div>
                         )}
-                      </td>
-
-                      {/* Content */}
-                      <td style={TD}>
-                        <select disabled={done} value={row.messageSetId}
-                          style={{ ...INLINE_SELECT, color: row.messageSetId ? 'var(--text)' : 'var(--text-muted)' }}
-                          onChange={e => updateRow(row.id, { messageSetId: e.target.value })}>
-                          <option value="">Select content…</option>
-                          {messageSets.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
-                        </select>
                       </td>
 
                       {/* Schedule Slots */}
@@ -914,7 +929,20 @@ export default function SchedulePage() {
                               ? modalRow.inboxIds.filter(x => x !== ix.id)
                               : [...modalRow.inboxIds, ix.id]
                           })} />
-                        <span className="font-mono" style={{ flex: 1, fontSize: 13, color: '#111827' }}>{ix.email}</span>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div className="font-mono" style={{ fontSize: 13, color: '#111827', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ix.email}</div>
+                          <div style={{ fontSize: 11, marginTop: 2 }}>
+                            {ix.defaultMessageSet ? (
+                              <span style={{ color: '#4338ca', background: 'rgba(99,102,241,0.1)', padding: '1px 7px', borderRadius: 10, fontWeight: 600 }}>
+                                ✉ {ix.defaultMessageSet.name}
+                              </span>
+                            ) : (
+                              <span style={{ color: '#d97706', background: 'rgba(245,158,11,0.12)', padding: '1px 7px', borderRadius: 10, fontWeight: 600 }}>
+                                ⚠ No assigned content
+                              </span>
+                            )}
+                          </div>
+                        </div>
                         <span className={`badge badge-sm ${['connected','demo_connected'].includes(ix.connectionStatus) ? 'badge-success' : 'badge-danger'}`} style={{ fontSize: 10 }}>
                           {ix.connectionStatus === 'demo_connected' ? 'Demo' : ix.connectionStatus}
                         </span>
@@ -1057,8 +1085,6 @@ export default function SchedulePage() {
                         key={slot._localId}
                         slot={slot}
                         index={i + 1}
-                        messageSets={messageSets}
-                        defaultMessageSetId={modalRow.messageSetId}
                         timezone={modalRow.timezone || globalTz}
                         suggestion={{ inboxCount }}
                         onUpdate={changes =>
@@ -1117,7 +1143,8 @@ export default function SchedulePage() {
         const endDt   = lastSlot  ? new Date(new Date(lastSlot.scheduledDate + 'T' + lastSlot.startTime).getTime() + lastSlot.emailCount * (lastSlot.intervalMinutes || 1) * 60000) : null
         const today = new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
         const planName = dr.planName.trim() || ((dClient?.name ?? 'Client') + ' — ' + (dGroup?.name ?? 'Group') + ' — ' + today)
-        const msgSet = messageSets.find(m => m.id === dr.messageSetId)
+        const msgSet = dr.messageSetId && dr.messageSetId !== '__inbox__' ? messageSets.find(m => m.id === dr.messageSetId) : null
+        const contentSummary = msgSet ? msgSet.name : 'Per-Inbox Assigned'
         return (
           <div style={{ marginTop: 24, border: '2px solid rgba(99,102,241,0.25)', borderRadius: 16, background: '#fff', boxShadow: '0 4px 24px rgba(0,0,0,0.08)' }}>
             {/* Header */}
@@ -1152,7 +1179,7 @@ export default function SchedulePage() {
                       { label: 'Client',       value: dClient?.name || '—' },
                       { label: 'Sender Group', value: dGroup?.name  || '—' },
                       { label: 'Timezone',     value: dr.timezone || globalTz },
-                      { label: 'Content',      value: msgSet?.name || '—' },
+                      { label: 'Content',      value: contentSummary },
                       { label: 'Emails/Day',   value: inboxCount + ' × ' + emailsPerSlot + ' = ' + perDay },
                       { label: 'Days (Slots)', value: String(validSlots.length) },
                     ].map(item => (
@@ -1216,15 +1243,28 @@ export default function SchedulePage() {
                     ? <div style={{ fontSize: 12, color: '#9ca3af', fontStyle: 'italic' }}>No inboxes selected</div>
                     : <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                         {dInboxes.map(ix => {
-                          const isConn = ix.connectionStatus === 'Connected'
+                          const isConn = ['connected', 'demo_connected'].includes((ix.connectionStatus || '').toLowerCase())
                           return (
-                            <div key={ix.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 14px', borderRadius: 8, background: '#f9fafb', border: '1px solid #e5e7eb' }}>
-                              <div style={{ fontFamily: 'monospace', fontSize: 13, color: '#1a1a2e', fontWeight: 500 }}>{ix.email}</div>
+                            <div key={ix.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '10px 14px', borderRadius: 8, background: '#f9fafb', border: '1px solid #e5e7eb' }}>
+                              <div style={{ minWidth: 0, flex: 1 }}>
+                                <div style={{ fontFamily: 'monospace', fontSize: 13, color: '#1a1a2e', fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ix.email}</div>
+                                <div style={{ fontSize: 11, marginTop: 3 }}>
+                                  {ix.defaultMessageSet ? (
+                                    <span style={{ color: '#4338ca', background: 'rgba(99,102,241,0.1)', padding: '1px 7px', borderRadius: 10, fontWeight: 600 }}>
+                                      ✉ {ix.defaultMessageSet.name}
+                                    </span>
+                                  ) : (
+                                    <span style={{ color: '#dc2626', background: 'rgba(239,68,68,0.1)', padding: '1px 7px', borderRadius: 10, fontWeight: 600 }}>
+                                      ⚠ Missing mail content
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
                               <span style={{ fontSize: 11, fontWeight: 700, borderRadius: 20, padding: '2px 10px', whiteSpace: 'nowrap',
                                 background: isConn ? 'rgba(16,185,129,0.1)' : 'rgba(239,68,68,0.08)',
                                 color: isConn ? '#059669' : '#dc2626',
                                 border: '1px solid ' + (isConn ? 'rgba(16,185,129,0.3)' : 'rgba(239,68,68,0.25)') }}>
-                                {ix.connectionStatus || 'Unknown'}
+                                {ix.connectionStatus === 'demo_connected' ? 'Demo' : ix.connectionStatus || 'Unknown'}
                               </span>
                             </div>
                           )

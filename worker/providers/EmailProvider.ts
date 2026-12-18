@@ -5,6 +5,7 @@ export interface SendEmailParams {
   replyTo?: string
   subject: string
   body: string
+  signature?: string
   scheduledEmailId: string
 }
 

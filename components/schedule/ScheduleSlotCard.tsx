@@ -7,8 +7,8 @@ interface MessageSet { id: string; name: string }
 interface Props {
   slot: SlotConfig & { _localId: string; _errors?: string[] }
   index: number            // display number (1-based)
-  messageSets: MessageSet[]
-  defaultMessageSetId: string
+  messageSets?: MessageSet[]
+  defaultMessageSetId?: string
   timezone: string
   suggestion?: { inboxCount: number }
   onUpdate: (changes: Partial<SlotConfig>) => void
@@ -28,7 +28,7 @@ const INTERVAL_OPTIONS = [
   { value: 60, label: '1 hour' },
 ]
 
-function formatSlotSummary(slot: SlotConfig, defaultMsgId: string, messageSets: MessageSet[]) {
+function formatSlotSummary(slot: SlotConfig) {
   const parts = []
   if (slot.scheduledDate) parts.push(new Date(slot.scheduledDate + 'T12:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }))
   if (slot.startTime) parts.push(slot.startTime)
@@ -36,19 +36,14 @@ function formatSlotSummary(slot: SlotConfig, defaultMsgId: string, messageSets: 
   if (slot.intervalMinutes) parts.push(`${slot.intervalMinutes} min interval`)
   else parts.push('no interval')
 
-  const msgId = slot.messageSetId || defaultMsgId
-  const msgSet = messageSets.find(m => m.id === msgId)
-  if (msgSet) parts.push(slot.messageSetId ? msgSet.name : `${msgSet.name} (inherited)`)
-
   return parts.join(' · ')
 }
 
-export default function ScheduleSlotCard({ slot, index, messageSets, defaultMessageSetId, timezone, suggestion, onUpdate, onDuplicate, onDelete }: Props) {
+export default function ScheduleSlotCard({ slot, index, timezone, suggestion, onUpdate, onDuplicate, onDelete }: Props) {
   const [advanced, setAdvanced] = useState(false)
   const [collapsed, setCollapsed] = useState(false)
 
   const hasErrors = slot._errors && slot._errors.length > 0
-  const msgSetInherited = !slot.messageSetId
 
   return (
     <div className={`slot-card ${hasErrors ? 'slot-card-error' : ''}`}>
@@ -58,7 +53,7 @@ export default function ScheduleSlotCard({ slot, index, messageSets, defaultMess
           <span className="slot-number">Slot {index}</span>
           {collapsed && (
             <span className="slot-summary text-muted text-sm">
-              {formatSlotSummary(slot, defaultMessageSetId, messageSets)}
+              {formatSlotSummary(slot)}
             </span>
           )}
         </div>
@@ -152,28 +147,10 @@ export default function ScheduleSlotCard({ slot, index, messageSets, defaultMess
                 <span>Advanced Options</span>
               </div>
               <div className="slot-fields">
-                <div className="form-group" style={{ gridColumn: 'span 2' }}>
-                  <label className="form-label">Message Set</label>
-                  <select
-                    className="form-select"
-                    value={slot.messageSetId || ''}
-                    onChange={e => onUpdate({ messageSetId: e.target.value || undefined })}
-                  >
-                    <option value="">Inherited from plan</option>
-                    {messageSets.map(m => (
-                      <option key={m.id} value={m.id}>{m.name}</option>
-                    ))}
-                  </select>
-                  <p className="text-muted text-sm" style={{ marginTop: 4 }}>
-                    {msgSetInherited
-                      ? <span className="badge-inherited">Inherited from plan</span>
-                      : <span className="badge-custom">Custom override</span>}
-                  </p>
-                </div>
-                <div className="form-group" style={{ gridColumn: 'span 2' }}>
+                <div className="form-group" style={{ gridColumn: 'span 4' }}>
                   <label className="form-label">Timezone</label>
-                  <div className="text-muted text-sm" style={{ paddingTop: 8 }}>
-                    {timezone} <span className="text-muted">(inherited from plan)</span>
+                  <div className="text-muted text-sm" style={{ paddingTop: 4 }}>
+                    {timezone} <span className="text-muted">(inherited from schedule row · content is assigned per inbox)</span>
                   </div>
                 </div>
               </div>

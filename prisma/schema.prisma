@@ -34,23 +34,39 @@ model Group {
   schedulePlans   SchedulePlan[]
 }
 
-model Inbox {
-  id               String    @id @default(cuid())
-  email            String    @unique
-  clientId         String
-  groupId          String?
-  provider         String    @default("demo")
-  connectionStatus String    @default("disconnected")
-  oauthTokenJson   String?
-  lastChecked      DateTime?
-  status           String    @default("active")
-  isDemo           Boolean   @default(false)
-  signature        String?   @default("")
-  createdAt        DateTime  @default(now())
-  updatedAt        DateTime  @updatedAt
+model TeamMember {
+  id        String   @id @default(cuid())
+  name      String
+  email     String?
+  role      String?
+  status    String   @default("active")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
-  group           Group?           @relation(fields: [groupId], references: [id])
-  scheduledEmails ScheduledEmail[]
+  inboxes Inbox[]
+}
+
+model Inbox {
+  id                  String    @id @default(cuid())
+  email               String    @unique
+  clientId            String
+  groupId             String?
+  teamMemberId        String?
+  defaultMessageSetId String?
+  provider            String    @default("demo")
+  connectionStatus    String    @default("disconnected")
+  oauthTokenJson      String?
+  lastChecked         DateTime?
+  status              String    @default("active")
+  isDemo              Boolean   @default(false)
+  signature           String?   @default("")
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  group             Group?           @relation(fields: [groupId], references: [id])
+  teamMember        TeamMember?      @relation(fields: [teamMemberId], references: [id], onDelete: SetNull)
+  defaultMessageSet MessageSet?      @relation(fields: [defaultMessageSetId], references: [id], onDelete: SetNull)
+  scheduledEmails   ScheduledEmail[]
 }
 
 model RecipientList {
@@ -96,6 +112,7 @@ model MessageSet {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  inboxes         Inbox[]
   scheduledEmails ScheduledEmail[]
   scheduleSlots   ScheduleSlot[]
 }

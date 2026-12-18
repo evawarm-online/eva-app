@@ -15,6 +15,9 @@ export class DemoEmailProvider implements EmailProvider {
 
     const baseUrl = process.env.APP_BASE_URL || 'http://localhost:3000'
     const trackingUrl = `${baseUrl}/api/track/open/${params.scheduledEmailId}`
+    const sigSection = params.signature?.trim()
+      ? `\n--\n${params.signature.trim()}`
+      : ''
 
     const generatedBody = `
 ========================================
@@ -25,7 +28,7 @@ To:       ${params.to}
 Reply-To: ${params.replyTo || 'N/A'}
 Subject:  ${params.subject}
 ----------------------------------------
-${params.body}
+${params.body}${sigSection}
 ========================================
 Processed:    ${new Date().toISOString()}
 Provider:     Demo (no real email sent)

@@ -1,10 +1,18 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
+import { resolveInboxMessageSetId, type InlineContentInput } from '@/lib/inboxHelpers'
 
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   try {
-    const inbox = await prisma.inbox.findUnique({ where: { id } })
+    const inbox = await prisma.inbox.findUnique({
+      where: { id },
+      include: {
+        group: { select: { name: true } },
+        teamMember: { select: { id: true, name: true, role: true } },
+        defaultMessageSet: { select: { id: true, name: true, subject: true, replyTo: true, message: true } },
+      },
+    })
     if (!inbox) return NextResponse.json({ error: 'Not found' }, { status: 404 })
     return NextResponse.json(inbox)
   } catch (e) {
@@ -15,8 +23,68 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
 export async function PUT(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   try {
+    const existing = await prisma.inbox.findUnique({ where: { id } })
+    if (!existing) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+
     const body = await req.json()
-    const inbox = await prisma.inbox.update({ where: { id }, data: body })
+    const {
+      email,
+      clientId,
+      groupId,
+      teamMemberId,
+      provider,
+      isDemo,
+      status,
+      signature,
+      defaultMessageSetId,
+      contentMode,
+      contentSubject,
+      contentReplyTo,
+      contentMessage,
+    } = body as {
+      email?: string
+      clientId?: string
+      groupId?: string | null
+      teamMemberId?: string | null
+      provider?: string
+      isDemo?: boolean
+      status?: string
+      signature?: string | null
+    } & InlineContentInput
+
+    let resolvedMessageSetId: string | null | undefined = undefined
+    if (contentMode !== undefined || defaultMessageSetId !== undefined) {
+      try {
+        resolvedMessageSetId = await resolveInboxMessageSetId(
+          prisma,
+          existing.email,
+          existing.defaultMessageSetId,
+          { contentMode, defaultMessageSetId, contentSubject, contentReplyTo, contentMessage }
+        )
+      } catch (contentErr) {
+        return NextResponse.json({ error: contentErr instanceof Error ? contentErr.message : String(contentErr) }, { status: 400 })
+      }
+    }
+
+    const inbox = await prisma.inbox.update({
+      where: { id },
+      data: {
+        ...(email !== undefined ? { email: email.trim().toLowerCase() } : {}),
+        ...(clientId !== undefined ? { clientId } : {}),
+        ...(groupId !== undefined ? { groupId: groupId || null } : {}),
+        ...(teamMemberId !== undefined ? { teamMemberId: teamMemberId || null } : {}),
+        ...(provider !== undefined ? { provider } : {}),
+        ...(isDemo !== undefined ? { isDemo } : {}),
+        ...(status !== undefined ? { status } : {}),
+        ...(signature !== undefined ? { signature: signature ?? '' } : {}),
+        ...(resolvedMessageSetId !== undefined ? { defaultMessageSetId: resolvedMessageSetId } : {}),
+      },
+      include: {
+        group: { select: { name: true } },
+        teamMember: { select: { id: true, name: true, role: true } },
+        defaultMessageSet: { select: { id: true, name: true, subject: true, replyTo: true, message: true } },
+      },
+    })
     return NextResponse.json(inbox)
   } catch (e) {
     return NextResponse.json({ error: String(e) }, { status: 500 })

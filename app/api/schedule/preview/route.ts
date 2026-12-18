@@ -28,16 +28,20 @@ export async function POST(req: Request) {
     } = body
     const mode: SendMode = sendMode === 'broadcast' ? 'broadcast' : 'roundrobin'
 
+    const effectiveMessageSetId = messageSetId || '__inbox__'
+
     if (!clientId) return NextResponse.json({ error: 'Client is required' }, { status: 400 })
     if (!groupId) return NextResponse.json({ error: 'Group is required' }, { status: 400 })
     if (!inboxIds?.length) return NextResponse.json({ error: 'At least one sender inbox is required' }, { status: 400 })
-    if (!messageSetId) return NextResponse.json({ error: 'Message set is required' }, { status: 400 })
 
-    // Validate message set
-    const msgSet = await prisma.messageSet.findUnique({ where: { id: messageSetId } })
-    if (!msgSet) return NextResponse.json({ error: 'Message set not found' }, { status: 404 })
-    if (!msgSet.subject) return NextResponse.json({ error: 'Message set has no subject' }, { status: 400 })
-    if (!msgSet.message) return NextResponse.json({ error: 'Message set has no body' }, { status: 400 })
+    // Validate message set (unless using per-inbox assigned content)
+    let msgSet: { name: string; subject: string; message: string } | null = null
+    if (effectiveMessageSetId !== '__inbox__') {
+      msgSet = await prisma.messageSet.findUnique({ where: { id: effectiveMessageSetId } })
+      if (!msgSet) return NextResponse.json({ error: 'Message set not found' }, { status: 404 })
+      if (!msgSet.subject) return NextResponse.json({ error: 'Message set has no subject' }, { status: 400 })
+      if (!msgSet.message) return NextResponse.json({ error: 'Message set has no body' }, { status: 400 })
+    }
 
     // Validate inboxes
     const inboxes = await prisma.inbox.findMany({ where: { id: { in: inboxIds } } })
@@ -46,6 +50,14 @@ export async function POST(req: Request) {
       return NextResponse.json({
         error: `Cannot schedule: ${disconnected.map(i => i.email).join(', ')} are disconnected or inactive.`
       }, { status: 400 })
+    }
+    if (effectiveMessageSetId === '__inbox__') {
+      const missingContent = inboxes.filter(i => !i.defaultMessageSetId)
+      if (missingContent.length > 0) {
+        return NextResponse.json({
+          error: `Cannot schedule: inbox(es) ${missingContent.map(i => i.email).join(', ')} have no assigned content. Assign mail content in Inboxes first.`
+        }, { status: 400 })
+      }
     }
 
     // Resolve recipients: from explicit IDs + from lists (de-duped)
@@ -98,15 +110,15 @@ export async function POST(req: Request) {
       }
 
       const conflicts = detectConflicts(slots)
-      const inboxEntries = inboxes.map(i => ({ id: i.id, email: i.email }))
+      const inboxEntries = inboxes.map(i => ({ id: i.id, email: i.email, defaultMessageSetId: i.defaultMessageSetId }))
       const recipientEntries = recipients.map(r => ({ id: r.id, email: r.email }))
-      const jobs = generateScheduleJobs(slots, inboxEntries, recipientEntries, messageSetId, tz, mode)
+      const jobs = generateScheduleJobs(slots, inboxEntries, recipientEntries, effectiveMessageSetId, tz, mode)
 
       if (jobs.length === 0) {
         return NextResponse.json({ error: 'No email jobs were generated. Check slot email counts.' }, { status: 400 })
       }
 
-      const usedMsgSetIds = [...new Set(jobs.map(j => j.messageSetId))]
+      const usedMsgSetIds = [...new Set(jobs.map(j => j.messageSetId).filter(Boolean))]
       const msgSets = await prisma.messageSet.findMany({ where: { id: { in: usedMsgSetIds } } })
       const msgSetMap = Object.fromEntries(msgSets.map(m => [m.id, m]))
 
@@ -120,7 +132,7 @@ export async function POST(req: Request) {
 
       return NextResponse.json({
         preview,
-        messageSet: { name: msgSet.name, subject: msgSet.subject },
+        messageSet: msgSet ? { name: msgSet.name, subject: msgSet.subject } : { name: 'Per-Inbox Content', subject: 'Assigned per inbox' },
         totalCount: jobs.length,
         totalSlots: slots.length,
         firstScheduled: dates[0],
@@ -143,19 +155,23 @@ export async function POST(req: Request) {
       intervalMinutes: intervalMinutes || 0,
     }
 
-    const inboxEntries = inboxes.map(i => ({ id: i.id, email: i.email }))
+    const inboxEntries = inboxes.map(i => ({ id: i.id, email: i.email, defaultMessageSetId: i.defaultMessageSetId }))
     const recipientEntries = recipients.map(r => ({ id: r.id, email: r.email }))
-    const jobs = generateScheduleJobs([legacySlot], inboxEntries, recipientEntries, messageSetId, tz, mode)
+    const jobs = generateScheduleJobs([legacySlot], inboxEntries, recipientEntries, effectiveMessageSetId, tz, mode)
+
+    const usedMsgSetIds = [...new Set(jobs.map(j => j.messageSetId).filter(Boolean))]
+    const msgSets = await prisma.messageSet.findMany({ where: { id: { in: usedMsgSetIds } } })
+    const msgSetMap = Object.fromEntries(msgSets.map(m => [m.id, m]))
 
     const preview = jobs.map(j => ({
       ...j,
-      messageSetName: msgSet.name,
-      messageSetSubject: msgSet.subject,
+      messageSetName: msgSetMap[j.messageSetId]?.name ?? msgSet?.name ?? '—',
+      messageSetSubject: msgSetMap[j.messageSetId]?.subject ?? msgSet?.subject ?? '—',
     }))
 
     return NextResponse.json({
       preview,
-      messageSet: { name: msgSet.name, subject: msgSet.subject },
+      messageSet: msgSet ? { name: msgSet.name, subject: msgSet.subject } : { name: 'Per-Inbox Content', subject: 'Assigned per inbox' },
       totalCount: jobs.length,
       totalSlots: 1,
       firstScheduled: jobs[0]?.scheduledAt,

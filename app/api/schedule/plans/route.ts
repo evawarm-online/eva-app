@@ -1,8 +1,10 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
+import { syncCompletedSchedulePlans } from '@/lib/schedulePlanSync'
 
 export async function GET() {
   try {
+    await syncCompletedSchedulePlans(prisma)
     const plans = await prisma.schedulePlan.findMany({
       where: { archived: false },
       orderBy: { createdAt: 'desc' },

@@ -1,12 +1,13 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
+import { syncCompletedSchedulePlans } from '@/lib/schedulePlanSync'
 
 // GET /api/scheduled-emails/by-plan
-// Returns all SchedulePlans with per-status email counts (no full email list).
-// Lightweight — used for the campaign-grouped Queue view.
-// Optional: ?clientId= ?status= (filter plans that have at least one email with that status)
+// Returns all SchedulePlans with per-status email counts, inboxCount, and recipientLists.
 export async function GET(req: Request) {
   try {
+    await syncCompletedSchedulePlans(prisma)
+
     const { searchParams } = new URL(req.url)
     const clientId = searchParams.get('clientId') || undefined
 
@@ -24,8 +25,19 @@ export async function GET(req: Request) {
         group:  { select: { name: true } },
         scheduledEmails: {
           select: {
-            id: true, status: true, scheduledAt: true, sentAt: true,
+            id: true,
+            status: true,
+            scheduledAt: true,
+            sentAt: true,
             openCount: true,
+            inboxId: true,
+            recipient: {
+              select: {
+                recipientList: {
+                  select: { id: true, name: true, description: true },
+                },
+              },
+            },
           },
         },
       },
@@ -46,13 +58,29 @@ export async function GET(req: Request) {
       const firstSlot = dates[0] ?? null
       const lastSlot  = dates[dates.length - 1] ?? null
 
+      const inboxCount = new Set(em.map(e => e.inboxId)).size
+      const listMap = new Map<string, { id: string; name: string; description: string | null }>()
+      for (const e of em) {
+        const rl = e.recipient?.recipientList
+        if (rl && !listMap.has(rl.id)) {
+          listMap.set(rl.id, { id: rl.id, name: rl.name, description: rl.description })
+        }
+      }
+
       return {
-        id: p.id, name: p.name, createdAt: p.createdAt,
+        id: p.id,
+        name: p.name,
+        createdAt: p.createdAt,
         clientId: p.clientId,
-        archived:   p.archived,
+        archived: p.archived,
         clientName: p.client?.name ?? '—',
         groupName:  p.group?.name  ?? '—',
-        counts, opens, firstSlot, lastSlot,
+        counts,
+        opens,
+        firstSlot,
+        lastSlot,
+        inboxCount,
+        recipientLists: Array.from(listMap.values()),
       }
     })
 
