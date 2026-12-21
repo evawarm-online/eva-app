@@ -1,12 +1,14 @@
 @import "tailwindcss";
 
 :root {
+  color-scheme: dark;
   --bg-primary: #0a0a0f;
   --bg-secondary: #111118;
   --bg-card: #16161f;
   --bg-hover: #1e1e2a;
   --border: #2a2a38;
   --border-light: #1e1e2a;
+  --text: #f0f0f5;
   --text-primary: #f0f0f5;
   --text-secondary: #8888a8;
   --text-muted: #55556a;
@@ -26,12 +28,14 @@
 
 /* ── Light Theme ──────────────────────────────────────────────────────── */
 html.light {
+  color-scheme: light;
   --bg-primary: #f5f5fa;
   --bg-secondary: #eeeef6;
   --bg-card: #ffffff;
   --bg-hover: #e8e8f2;
   --border: #d4d4e8;
   --border-light: #e8e8f2;
+  --text: #1a1a2e;
   --text-primary: #1a1a2e;
   --text-secondary: #4a4a6a;
   --text-muted: #8888a8;
@@ -75,6 +79,18 @@ html.light select,
 html.light textarea {
   background: #ffffff;
   border-color: var(--border);
+  color: var(--text-primary);
+}
+
+select option,
+select optgroup {
+  background-color: var(--bg-secondary);
+  color: var(--text-primary);
+}
+
+html.light select option,
+html.light select optgroup {
+  background-color: #ffffff;
   color: var(--text-primary);
 }
 
