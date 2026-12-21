@@ -233,16 +233,17 @@ export default function QuickLaunchPage() {
     !executing
 
   return (
-    <div>
-      {/* Header matching compact layout */}
-      <div style={{ marginBottom: 20 }}>
-        <h1 className="page-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span>⚡</span>
-          <span>Quick Launch</span>
-        </h1>
-        <p className="page-subtitle" style={{ marginBottom: 12 }}>
-          Upload an Excel (.xlsx) file with 5 sheet tabs to set up an entire send in one go
-        </p>
+    <>
+      <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: 12 }}>
+        <div>
+          <h1 className="page-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span>⚡</span>
+            <span>Quick Launch</span>
+          </h1>
+          <p className="page-subtitle">
+            Upload an Excel (.xlsx) file with 5 sheet tabs to set up an entire send in one go
+          </p>
+        </div>
         <button
           type="button"
           className="btn btn-secondary"
@@ -254,8 +255,9 @@ export default function QuickLaunchPage() {
         </button>
       </div>
 
-      {/* Main 2-column grid: Left workflow & preview, Right Excel Sheet Tabs Guide */}
-      <div
+      <div className="page-body">
+        {/* Main 2-column grid: Left workflow & preview, Right Excel Sheet Tabs Guide */}
+        <div
         style={{
           display: 'grid',
           gridTemplateColumns: 'minmax(0, 1.45fr) minmax(300px, 0.95fr)',
@@ -734,6 +736,7 @@ export default function QuickLaunchPage() {
           })}
         </div>
       </div>
-    </div>
+      </div>
+    </>
   )
 }
