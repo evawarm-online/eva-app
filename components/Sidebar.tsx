@@ -11,6 +11,7 @@ const navItems = [
   { href: '/groups', label: 'Sender Groups', icon: '⊡' },
   { href: '/recipient-lists', label: 'Recipient Lists', icon: '◉' },
   { href: '/content', label: 'Content Library', icon: '☰' },
+  { href: '/quick-launch', label: 'Quick Launch', icon: '⚡' },
   { href: '/schedule', label: 'Schedule', icon: '◷' },
   { href: '/queue', label: 'Queue', icon: '⋮' },
   { href: '/activity-log', label: 'Activity Log', icon: '📋' },
