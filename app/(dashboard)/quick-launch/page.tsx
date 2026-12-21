@@ -85,16 +85,34 @@ interface ExecuteSuccess {
   recipientListsProcessed: number
 }
 
+const SHEET_META: Record<string, { icon: string; color: string }> = {
+  Campaign: { icon: '🎯', color: '#8b5cf6' },
+  Inboxes: { icon: '📥', color: '#3b82f6' },
+  Recipients: { icon: '👥', color: '#10b981' },
+  Content: { icon: '📝', color: '#f59e0b' },
+  Schedule: { icon: '📅', color: '#ec4899' },
+}
+
+const LAUNCH_HIGHLIGHTS = [
+  'Group created (if new) under the client',
+  'Inboxes linked to the group',
+  'Recipient list(s) created (if new)',
+  'Recipients added / linked (de-duped)',
+  'Content template created (if new)',
+  'Schedule plan + slots + all email jobs queued',
+  'Reflects in: Groups, Recipient Lists, Schedule, Queue',
+]
+
 export default function QuickLaunchPage() {
   const { toast } = useToast()
   const fileInputRef = useRef<HTMLInputElement | null>(null)
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
+  const [dragActive, setDragActive] = useState(false)
   const [parsing, setParsing] = useState(false)
   const [executing, setExecuting] = useState(false)
   const [parseResult, setParseResult] = useState<ParseResponse | null>(null)
   const [launchResult, setLaunchResult] = useState<ExecuteSuccess | null>(null)
-  const [showGuide, setShowGuide] = useState(true)
 
   // Client authorization attestation state
   const [authorizationConfirmed, setAuthorizationConfirmed] = useState(false)
@@ -102,7 +120,7 @@ export default function QuickLaunchPage() {
   const [authorizedBy, setAuthorizedBy] = useState('')
   const [attestationError, setAttestationError] = useState('')
 
-  const handleDownloadClientTemplate = () => {
+  const handleDownloadTemplate = () => {
     try {
       const buffer = buildQuickLaunchTemplateBuffer()
       const blob = new Blob([new Uint8Array(buffer)], {
@@ -122,17 +140,27 @@ export default function QuickLaunchPage() {
     }
   }
 
-  const handleFileChange = async (file: File | null) => {
+  const handleFileSelect = (file: File | null) => {
+    if (!file) return
     setSelectedFile(file)
     setParseResult(null)
     setLaunchResult(null)
     setAttestationError('')
-    if (!file) return
+  }
 
+  const handleValidateAndPreview = async () => {
+    if (!selectedFile) {
+      toast('Please select an .xlsx file first', 'error')
+      return
+    }
     setParsing(true)
+    setParseResult(null)
+    setLaunchResult(null)
+    setAttestationError('')
+
     try {
       const formData = new FormData()
-      formData.append('file', file)
+      formData.append('file', selectedFile)
       const res = await fetch('/api/quick-launch/parse', {
         method: 'POST',
         body: formData,
@@ -206,203 +234,205 @@ export default function QuickLaunchPage() {
 
   return (
     <div>
-      <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
-        <div>
-          <h1 className="page-title">Quick Launch (.xlsx)</h1>
-          <p className="page-subtitle">
-            Upload a 5-sheet Excel workbook to configure recipient sets, multiple templates, per-inbox mappings, and schedule slots in one pass.
-          </p>
-        </div>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => setShowGuide(g => !g)}
-          >
-            {showGuide ? 'Hide Sheet Guide' : 'Show Sheet Guide'}
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={handleDownloadClientTemplate}
-          >
-            Download Template (.xlsx)
-          </button>
-          <a
-            href="/api/quick-launch/template"
-            className="btn btn-ghost"
-            download="evawarm-quick-launch-template.xlsx"
-          >
-            Server Template
-          </a>
-        </div>
+      {/* Header matching compact layout */}
+      <div style={{ marginBottom: 20 }}>
+        <h1 className="page-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span>⚡</span>
+          <span>Quick Launch</span>
+        </h1>
+        <p className="page-subtitle" style={{ marginBottom: 12 }}>
+          Upload an Excel (.xlsx) file with 5 sheet tabs to set up an entire send in one go
+        </p>
+        <button
+          type="button"
+          className="btn btn-secondary"
+          onClick={handleDownloadTemplate}
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+        >
+          <span>⬇</span>
+          <span>Download Template (.xlsx)</span>
+        </button>
       </div>
 
-      {/* 5-Sheet Reference Guide */}
-      {showGuide && (
-        <div className="card" style={{ marginBottom: 20 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-            <h2 style={{ fontSize: 15, fontWeight: 600 }}>5-Sheet Workbook Guide</h2>
-            <span className="badge badge-info">Multi-Set &amp; Per-Inbox Mapping</span>
-          </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: 12 }}>
-            {QUICK_LAUNCH_SHEET_GUIDE.map(card => (
-              <div
-                key={card.sheet}
-                style={{
-                  background: 'var(--bg-secondary)',
-                  border: '1px solid var(--border)',
-                  borderRadius: 8,
-                  padding: 12,
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-                  <span style={{ fontWeight: 700, fontSize: 14, color: 'var(--accent)' }}>{card.sheet}</span>
-                </div>
-                <p style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 8 }}>{card.purpose}</p>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 8 }}>
-                  {card.columns.map(col => (
-                    <code
-                      key={col}
-                      style={{
-                        fontSize: 11,
-                        padding: '2px 6px',
-                        borderRadius: 4,
-                        background: 'var(--bg-card)',
-                        border: '1px solid var(--border)',
-                        color: 'var(--text-primary)',
-                      }}
-                    >
-                      {col}
-                    </code>
-                  ))}
-                </div>
-                <ul style={{ paddingLeft: 16, margin: 0, fontSize: 11, color: 'var(--text-muted)', display: 'flex', flexDirection: 'column', gap: 3 }}>
-                  {card.notes.map((n, idx) => (
-                    <li key={idx}>{n}</li>
-                  ))}
-                </ul>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Upload Dropzone */}
-      <div className="card" style={{ marginBottom: 20 }}>
-        <h2 style={{ fontSize: 15, fontWeight: 600, marginBottom: 10 }}>1. Upload Quick Launch Workbook</h2>
-        <div
-          onDragOver={e => e.preventDefault()}
-          onDrop={e => {
-            e.preventDefault()
-            const dropped = e.dataTransfer.files?.[0] || null
-            if (dropped) handleFileChange(dropped)
-          }}
-          style={{
-            border: '2px dashed var(--border)',
-            borderRadius: 10,
-            padding: '24px 16px',
-            textAlign: 'center',
-            background: 'var(--bg-secondary)',
-          }}
-        >
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".xlsx,.xls"
-            style={{ display: 'none' }}
-            onChange={e => handleFileChange(e.target.files?.[0] || null)}
-          />
-          <p style={{ fontSize: 14, marginBottom: 8 }}>
+      {/* Main 2-column grid: Left workflow & preview, Right Excel Sheet Tabs Guide */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'minmax(0, 1.45fr) minmax(300px, 0.95fr)',
+          gap: 20,
+          alignItems: 'start',
+        }}
+      >
+        {/* LEFT COLUMN */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {/* Dropzone */}
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => fileInputRef.current?.click()}
+            onKeyDown={e => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault()
+                fileInputRef.current?.click()
+              }
+            }}
+            onDragOver={e => {
+              e.preventDefault()
+              setDragActive(true)
+            }}
+            onDragLeave={() => setDragActive(false)}
+            onDrop={e => {
+              e.preventDefault()
+              setDragActive(false)
+              const dropped = e.dataTransfer.files?.[0] || null
+              if (dropped) handleFileSelect(dropped)
+            }}
+            style={{
+              background: 'var(--bg-card)',
+              border: `2px dashed ${dragActive ? 'var(--accent)' : 'var(--border)'}`,
+              borderRadius: 12,
+              padding: '44px 20px',
+              textAlign: 'center',
+              cursor: 'pointer',
+              transition: 'border-color 0.15s ease, background 0.15s ease',
+            }}
+          >
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".xlsx,.xls"
+              style={{ display: 'none' }}
+              onChange={e => handleFileSelect(e.target.files?.[0] || null)}
+            />
+            <div style={{ fontSize: 38, lineHeight: 1, marginBottom: 10 }}>
+              {selectedFile ? '📊' : '📁'}
+            </div>
             {selectedFile ? (
               <>
-                Selected: <strong>{selectedFile.name}</strong> ({Math.round(selectedFile.size / 1024)} KB)
+                <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 4 }}>
+                  {selectedFile.name}
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 6 }}>
+                  {Math.max(1, Math.round(selectedFile.size / 1024))} KB · Click or drop to replace file
+                </div>
               </>
             ) : (
-              'Drag & drop your 5-sheet .xlsx file here, or click below to choose a file.'
+              <>
+                <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 4 }}>
+                  Drop your .xlsx file here
+                </div>
+                <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 6 }}>
+                  or click to browse
+                </div>
+                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                  Only .xlsx (Excel) files are accepted
+                </div>
+              </>
             )}
-          </p>
+          </div>
+
+          {/* Full-width Validate & Preview button */}
           <button
             type="button"
             className="btn btn-primary"
-            disabled={parsing}
-            onClick={() => fileInputRef.current?.click()}
+            disabled={!selectedFile || parsing}
+            onClick={handleValidateAndPreview}
+            style={{
+              width: '100%',
+              justifyContent: 'center',
+              padding: '11px 16px',
+              fontWeight: 600,
+              fontSize: 14,
+              opacity: !selectedFile ? 0.65 : 1,
+            }}
           >
-            {parsing ? 'Parsing & Validating...' : selectedFile ? 'Choose Another File' : 'Select .xlsx Workbook'}
+            {parsing ? 'Validating & Parsing...' : '✓ Validate & Preview'}
           </button>
-        </div>
-      </div>
 
-      {/* Launch Result Banner */}
-      {launchResult && (
-        <div
-          className="card"
-          style={{
-            marginBottom: 20,
-            borderColor: 'var(--success)',
-            background: 'var(--success-light)',
-          }}
-        >
-          <h2 style={{ fontSize: 16, fontWeight: 700, color: 'var(--success)', marginBottom: 6 }}>
-            Quick Launch Scheduled Successfully
-          </h2>
-          <p style={{ fontSize: 13, marginBottom: 12 }}>
-            Plan <strong>{launchResult.planName}</strong> created with{' '}
-            <strong>{launchResult.slotsCreated}</strong> slot(s),{' '}
-            <strong>{launchResult.created}</strong> scheduled email(s),{' '}
-            <strong>{launchResult.recipientListsProcessed}</strong> recipient set(s), and{' '}
-            <strong>{launchResult.messageSetsCreated}</strong> new content template(s).
-          </p>
-          <div style={{ display: 'flex', gap: 10 }}>
-            <Link href="/queue" className="btn btn-primary">
-              View in Queue →
-            </Link>
-            <Link href="/schedule" className="btn btn-secondary">
-              Open Schedule
-            </Link>
-          </div>
-        </div>
-      )}
-
-      {/* Errors & Warnings */}
-      {parseResult && (parseResult.errors.length > 0 || parseResult.warnings.length > 0) && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginBottom: 20 }}>
-          {parseResult.errors.length > 0 && (
-            <div className="card" style={{ borderColor: 'var(--danger)', background: 'var(--danger-light)' }}>
-              <h3 style={{ fontSize: 14, fontWeight: 700, color: 'var(--danger)', marginBottom: 6 }}>
-                Validation Errors ({parseResult.errors.length})
-              </h3>
-              <ul style={{ paddingLeft: 18, margin: 0, fontSize: 13, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                {parseResult.errors.map((err, i) => (
-                  <li key={i}>{err}</li>
+          {/* What happens on launch? checklist (shown cleanly before preview) */}
+          {!parseResult && !launchResult && (
+            <div className="card" style={{ padding: 18 }}>
+              <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 10, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span>💡</span>
+                <span>What happens on launch?</span>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {LAUNCH_HIGHLIGHTS.map(line => (
+                  <div key={line} style={{ fontSize: 12.5, color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span style={{ color: 'var(--accent)', fontWeight: 700 }}>✓</span>
+                    <span>{line}</span>
+                  </div>
                 ))}
-              </ul>
+              </div>
             </div>
           )}
-          {parseResult.warnings.length > 0 && (
-            <div className="card" style={{ borderColor: 'var(--warning)', background: 'var(--warning-light)' }}>
-              <h3 style={{ fontSize: 14, fontWeight: 700, color: 'var(--warning)', marginBottom: 6 }}>
-                Warnings ({parseResult.warnings.length})
-              </h3>
-              <ul style={{ paddingLeft: 18, margin: 0, fontSize: 13, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                {parseResult.warnings.map((w, i) => (
-                  <li key={i}>{w}</li>
-                ))}
-              </ul>
+
+          {/* Launch Result Banner */}
+          {launchResult && (
+            <div
+              className="card"
+              style={{
+                borderColor: 'var(--success)',
+                background: 'var(--success-light)',
+              }}
+            >
+              <h2 style={{ fontSize: 16, fontWeight: 700, color: 'var(--success)', marginBottom: 6 }}>
+                Quick Launch Scheduled Successfully
+              </h2>
+              <p style={{ fontSize: 13, marginBottom: 12 }}>
+                Plan <strong>{launchResult.planName}</strong> created with{' '}
+                <strong>{launchResult.slotsCreated}</strong> slot(s),{' '}
+                <strong>{launchResult.created}</strong> scheduled email(s),{' '}
+                <strong>{launchResult.recipientListsProcessed}</strong> recipient set(s), and{' '}
+                <strong>{launchResult.messageSetsCreated}</strong> new content template(s).
+              </p>
+              <div style={{ display: 'flex', gap: 10 }}>
+                <Link href="/queue" className="btn btn-primary">
+                  View in Queue →
+                </Link>
+                <Link href="/schedule" className="btn btn-secondary">
+                  Open Schedule
+                </Link>
+              </div>
             </div>
           )}
-        </div>
-      )}
 
-      {/* Parsed Preview */}
-      {preview && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-          {/* Summary KPIs */}
-          {preview.campaign && (
-            <div className="card">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
-                <h2 style={{ fontSize: 15, fontWeight: 600 }}>2. Preview: {preview.campaign.planName}</h2>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          {/* Validation Errors & Warnings */}
+          {parseResult && (parseResult.errors.length > 0 || parseResult.warnings.length > 0) && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {parseResult.errors.length > 0 && (
+                <div className="card" style={{ borderColor: 'var(--danger)', background: 'var(--danger-light)' }}>
+                  <h3 style={{ fontSize: 14, fontWeight: 700, color: 'var(--danger)', marginBottom: 6 }}>
+                    Validation Errors ({parseResult.errors.length})
+                  </h3>
+                  <ul style={{ paddingLeft: 18, margin: 0, fontSize: 13, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    {parseResult.errors.map((err, i) => (
+                      <li key={i}>{err}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {parseResult.warnings.length > 0 && (
+                <div className="card" style={{ borderColor: 'var(--warning)', background: 'var(--warning-light)' }}>
+                  <h3 style={{ fontSize: 14, fontWeight: 700, color: 'var(--warning)', marginBottom: 6 }}>
+                    Warnings ({parseResult.warnings.length})
+                  </h3>
+                  <ul style={{ paddingLeft: 18, margin: 0, fontSize: 13, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    {parseResult.warnings.map((w, i) => (
+                      <li key={i}>{w}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Parsed Preview */}
+          {preview && preview.campaign && (
+            <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                <h2 style={{ fontSize: 15, fontWeight: 700 }}>Preview: {preview.campaign.planName}</h2>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                   <span className={`badge ${preview.dbCheck.clientExists ? 'badge-success' : 'badge-danger'}`}>
                     Client: {preview.campaign.clientName} {preview.dbCheck.clientExists ? '✓' : '(Missing)'}
                   </span>
@@ -416,7 +446,7 @@ export default function QuickLaunchPage() {
               </div>
 
               {/* Recipient Sets */}
-              <div style={{ marginBottom: 16 }}>
+              <div>
                 <h3 style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 8 }}>
                   Recipient Sets ({preview.recipientLists.length})
                 </h3>
@@ -428,7 +458,7 @@ export default function QuickLaunchPage() {
                         background: 'var(--bg-secondary)',
                         border: '1px solid var(--border)',
                         borderRadius: 8,
-                        padding: '8px 12px',
+                        padding: '7px 11px',
                         display: 'flex',
                         alignItems: 'center',
                         gap: 8,
@@ -445,11 +475,11 @@ export default function QuickLaunchPage() {
               </div>
 
               {/* Content Templates */}
-              <div style={{ marginBottom: 16 }}>
+              <div>
                 <h3 style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 8 }}>
                   Content Templates ({preview.contents.length})
                 </h3>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 10 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
                   {preview.contents.map(c => (
                     <div
                       key={c.contentId}
@@ -476,7 +506,7 @@ export default function QuickLaunchPage() {
               </div>
 
               {/* Per-Inbox Mappings */}
-              <div style={{ marginBottom: 16 }}>
+              <div>
                 <h3 style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 8 }}>
                   Per-Inbox Mapping ({preview.inboxes.length})
                 </h3>
@@ -486,9 +516,9 @@ export default function QuickLaunchPage() {
                       <tr>
                         <th>Inbox Email</th>
                         <th>Status</th>
-                        <th>Mapped Recipient Sets</th>
-                        <th>Content Template</th>
-                        <th>Mapped / Scheduled</th>
+                        <th>Mapped Sets</th>
+                        <th>Content</th>
+                        <th>Scheduled</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -559,10 +589,10 @@ export default function QuickLaunchPage() {
           )}
 
           {/* Client Authorization Attestation + Execute */}
-          {!launchResult && (
+          {preview && !launchResult && (
             <div className="card">
               <h2 style={{ fontSize: 15, fontWeight: 600, marginBottom: 10 }}>
-                3. Client Authorization Attestation &amp; Launch
+                Client Authorization Attestation &amp; Launch
               </h2>
               <div
                 style={{
@@ -587,7 +617,7 @@ export default function QuickLaunchPage() {
                     I confirm these recipients are employees of the client organization named below, and that the client has authorized Evawarm to send internal staff email to them.
                   </span>
                 </label>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 12 }}>
                   <div className="form-group" style={{ marginBottom: 0 }}>
                     <label className="form-label">Client organization *</label>
                     <input
@@ -638,7 +668,72 @@ export default function QuickLaunchPage() {
             </div>
           )}
         </div>
-      )}
+
+        {/* RIGHT COLUMN: Excel Sheet Tabs Guide */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ fontSize: 14, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6, marginBottom: 2 }}>
+            <span>📊</span>
+            <span>Excel Sheet Tabs Guide</span>
+          </div>
+
+          {QUICK_LAUNCH_SHEET_GUIDE.map(card => {
+            const meta = SHEET_META[card.sheet] || { icon: '📄', color: 'var(--accent)' }
+            return (
+              <div
+                key={card.sheet}
+                className="card"
+                style={{
+                  padding: '13px 15px',
+                  borderLeft: `3px solid ${meta.color}`,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 700, fontSize: 13.5, color: meta.color }}>
+                    <span>{meta.icon}</span>
+                    <span>{card.sheet}</span>
+                  </div>
+                  <span
+                    style={{
+                      fontSize: 11,
+                      fontWeight: 600,
+                      padding: '2px 8px',
+                      borderRadius: 6,
+                      background: 'var(--bg-secondary)',
+                      border: '1px solid var(--border)',
+                      color: 'var(--info)',
+                    }}
+                  >
+                    Sheet Tab
+                  </span>
+                </div>
+
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+                  {card.columns.map(col => (
+                    <code
+                      key={col}
+                      style={{
+                        fontSize: 11.5,
+                        padding: '2px 8px',
+                        borderRadius: 6,
+                        background: 'var(--bg-secondary)',
+                        border: '1px solid var(--border)',
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      {col}
+                    </code>
+                  ))}
+                </div>
+
+                <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                  {card.notes[0]}
+                  {card.notes[1] ? ` ${card.notes[1]}` : ''}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      </div>
     </div>
   )
 }

@@ -23,16 +23,16 @@ export const QUICK_LAUNCH_SHEET_GUIDE: SheetGuideItem[] = [
     purpose: 'Per-inbox mapping to recipient sets and content',
     columns: ['email', 'recipient_set_id', 'content_id'],
     notes: [
-      'Separate multiple recipient_set_id values with "," or ";" (e.g. REC-1, REC-2).',
+      'Map each inbox to its recipient_set_id (comma-separated for multiple) and content_id from the other sheets.',
       'Falls back automatically if only 1 recipient set or 1 content row exists.',
     ],
   },
   {
     sheet: 'Recipients',
     purpose: 'Side-by-side 2-column-per-set layout (or legacy 4-col)',
-    columns: ['Row 1: Set ID | List Name pairs', 'Row 2: name | email', 'Rows 3+: recipient data'],
+    columns: ['REC-1 | List Name', 'name | email', 'REC-2 | List Name', 'name | email'],
     notes: [
-      'Recommended 2-column-per-set format: put REC-1 | List A in cols A:B, REC-2 | List B in cols C:D.',
+      '2 columns per set (name + email): put Set ID & List Name in Row 1, name & email headers in Row 2, and paste 30–40+ rows below.',
       'Legacy 4-column format (recipient_set_id | list_name | email | name) with fill-down is also supported.',
     ],
   },
