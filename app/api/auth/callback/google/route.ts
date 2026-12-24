@@ -89,6 +89,7 @@ export async function GET(req: Request) {
           data: {
             oauthTokenJson: JSON.stringify(tokens),
             connectionStatus: 'connected',
+            connectedAt: new Date(),
             lastChecked: new Date(),
             provider: 'gmail',
           },

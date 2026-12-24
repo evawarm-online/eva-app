@@ -47,6 +47,7 @@ export async function POST(req: Request) {
       try {
         const provider = inbox.provider || 'demo'
         const connectionStatus = provider === 'demo' ? 'demo_connected' : 'disconnected'
+        const now = new Date()
         await prisma.inbox.create({
           data: {
             email: inbox.email.trim().toLowerCase(),
@@ -57,7 +58,8 @@ export async function POST(req: Request) {
             provider,
             connectionStatus,
             isDemo: inbox.isDemo ?? provider === 'demo',
-            lastChecked: new Date(),
+            connectedAt: connectionStatus === 'demo_connected' ? now : null,
+            lastChecked: now,
           },
         })
         created++

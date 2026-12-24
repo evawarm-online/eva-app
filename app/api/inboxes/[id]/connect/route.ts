@@ -5,9 +5,10 @@ import { prisma } from '@/lib/prisma'
 export async function POST(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   try {
+    const now = new Date()
     const inbox = await prisma.inbox.update({
       where: { id },
-      data: { connectionStatus: 'demo_connected', lastChecked: new Date(), provider: 'demo' },
+      data: { connectionStatus: 'demo_connected', connectedAt: now, lastChecked: now, provider: 'demo' },
     })
     await prisma.activityLog.create({
       data: {

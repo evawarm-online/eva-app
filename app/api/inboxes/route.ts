@@ -70,6 +70,7 @@ export async function POST(req: Request) {
     }
 
     const connectionStatus = provider === 'demo' ? 'demo_connected' : 'disconnected'
+    const now = new Date()
     const inbox = await prisma.inbox.create({
       data: {
         email: cleanEmail,
@@ -81,7 +82,8 @@ export async function POST(req: Request) {
         provider,
         connectionStatus,
         isDemo,
-        lastChecked: new Date(),
+        connectedAt: connectionStatus === 'demo_connected' ? now : null,
+        lastChecked: now,
       },
       include: {
         group: { select: { name: true } },

@@ -56,6 +56,7 @@ model Inbox {
   provider            String    @default("demo")
   connectionStatus    String    @default("disconnected")
   oauthTokenJson      String?
+  connectedAt         DateTime?
   lastChecked         DateTime?
   status              String    @default("active")
   isDemo              Boolean   @default(false)

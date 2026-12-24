@@ -3,6 +3,7 @@ import { useState, useEffect, useCallback, useMemo, Suspense } from 'react'
 import { useParams, useSearchParams, useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { useToast } from '@/components/ToastProvider'
+import { formatDateDDMMYY } from '@/lib/dateFormat'
 
 interface AssignedInbox {
   id: string
@@ -14,7 +15,9 @@ interface AssignedInbox {
   connectionStatus: string
   status: string
   isDemo: boolean
+  connectedAt?: string | null
   lastChecked?: string | null
+  createdAt?: string
   hasOauthToken: boolean
   group?: { name: string } | null
   defaultMessageSet?: { id: string; name: string; subject: string } | null
@@ -305,6 +308,7 @@ function TeamMemberDetailContent() {
                 <th>Content</th>
                 <th>Provider</th>
                 <th>Connection</th>
+                <th>Connected</th>
                 <th>Last Checked</th>
                 <th>Actions</th>
               </tr>
@@ -312,11 +316,14 @@ function TeamMemberDetailContent() {
             <tbody>
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="text-center text-muted" style={{ padding: 32 }}>
+                  <td colSpan={9} className="text-center text-muted" style={{ padding: 32 }}>
                     {total === 0 ? 'No inboxes assigned to this member yet.' : 'No inboxes match the current filters.'}
                   </td>
                 </tr>
-              ) : filtered.map(ix => (
+              ) : filtered.map(ix => {
+                const isConnected = ix.connectionStatus === 'connected' || ix.connectionStatus === 'demo_connected'
+                const connectedDate = isConnected ? formatDateDDMMYY(ix.connectedAt || ix.lastChecked || ix.createdAt) : null
+                return (
                 <tr key={ix.id}>
                   <td>
                     <span className="font-mono">{ix.email}</span>
@@ -331,7 +338,8 @@ function TeamMemberDetailContent() {
                   </td>
                   <td className="td-muted" style={{ textTransform: 'capitalize' }}>{ix.provider}</td>
                   <td><span className={`badge ${statusClass(ix.connectionStatus)}`}>{statusLabel(ix.connectionStatus)}</span></td>
-                  <td className="td-muted text-sm">{ix.lastChecked ? new Date(ix.lastChecked).toLocaleDateString() : 'Never'}</td>
+                  <td className="td-muted text-sm">{connectedDate || '—'}</td>
+                  <td className="td-muted text-sm">{formatDateDDMMYY(ix.lastChecked) || 'Never'}</td>
                   <td>
                     <div className="flex gap-2" style={{ flexWrap: 'wrap' }}>
                       {ix.connectionStatus === 'disconnected' && ix.provider === 'demo' && (
@@ -357,7 +365,8 @@ function TeamMemberDetailContent() {
                     </div>
                   </td>
                 </tr>
-              ))}
+                )
+              })}
             </tbody>
           </table>
         </div>

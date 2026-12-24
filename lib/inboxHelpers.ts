@@ -10,6 +10,7 @@ export interface SanitizedInboxSource {
   provider: string
   connectionStatus: string
   oauthTokenJson?: string | null
+  connectedAt?: Date | null
   lastChecked: Date | null
   status: string
   isDemo: boolean

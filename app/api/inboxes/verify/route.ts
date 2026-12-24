@@ -58,6 +58,7 @@ export async function POST(req: Request) {
           data: {
             oauthTokenJson: JSON.stringify(credentials),
             connectionStatus: 'connected',
+            ...(inbox.connectedAt ? {} : { connectedAt: new Date() }),
             lastChecked: new Date(),
           },
         })
@@ -70,7 +71,7 @@ export async function POST(req: Request) {
         // Mark inbox as disconnected
         await prisma.inbox.update({
           where: { id: inbox.id },
-          data: { connectionStatus: 'disconnected', lastChecked: new Date() },
+          data: { connectionStatus: 'disconnected', connectedAt: null, lastChecked: new Date() },
         })
 
         await prisma.activityLog.create({

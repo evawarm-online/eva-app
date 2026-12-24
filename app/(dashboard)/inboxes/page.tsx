@@ -4,6 +4,7 @@ import { useToast } from '@/components/ToastProvider'
 import { useSearchParams } from 'next/navigation'
 import { Suspense } from 'react'
 import RichTextEditor from '@/components/RichTextEditor'
+import { formatDateDDMMYY } from '@/lib/dateFormat'
 
 interface Client { id: string; name: string }
 interface Group { id: string; name: string; clientId: string; client: { name: string }; _count: { inboxes: number } }
@@ -20,7 +21,9 @@ interface Inbox {
   connectionStatus: string
   status: string
   isDemo: boolean
-  lastChecked?: string
+  connectedAt?: string | null
+  lastChecked?: string | null
+  createdAt?: string
   oauthTokenJson?: string | null
   group?: { name: string }
   teamMember?: { id: string; name: string; role?: string | null } | null
@@ -480,9 +483,14 @@ function InboxBoxCard({ ix, clients, onEdit, onDemoConnect, onDisconnect, onDele
           <span className="badge badge-accent" style={{ fontSize: 10 }} title={ix.defaultMessageSet.subject}>✉ {ix.defaultMessageSet.name}</span>
         )}
         {ix.isDemo && <span className="badge badge-warning" style={{ fontSize: 10 }}>DEMO</span>}
+        {isConnected && (ix.connectedAt || ix.lastChecked || ix.createdAt) && (
+          <span style={{ fontSize: 10, color: 'var(--text-secondary)' }}>
+            Connected: {formatDateDDMMYY(ix.connectedAt || ix.lastChecked || ix.createdAt)}
+          </span>
+        )}
         {ix.lastChecked && (
           <span style={{ fontSize: 10, color: 'var(--text-secondary)' }}>
-            Checked: {new Date(ix.lastChecked).toLocaleDateString()}
+            Checked: {formatDateDDMMYY(ix.lastChecked)}
           </span>
         )}
       </div>
@@ -772,6 +780,7 @@ function InboxesContent() {
                       <th>Content</th>
                       <th>Provider</th>
                       <th>Connection</th>
+                      <th>Connected</th>
                       <th>Status</th>
                       <th>Last Checked</th>
                       <th>Actions</th>
@@ -779,9 +788,11 @@ function InboxesContent() {
                   </thead>
                   <tbody>
                     {filtered.length === 0 ? (
-                      <tr><td colSpan={10} className="text-center text-muted" style={{ padding: 32 }}>No inboxes found</td></tr>
+                      <tr><td colSpan={11} className="text-center text-muted" style={{ padding: 32 }}>No inboxes found</td></tr>
                     ) : filtered.map(ix => {
                       const client = clients.find(c => c.id === ix.clientId)
+                      const isConnected = ix.connectionStatus === 'connected' || ix.connectionStatus === 'demo_connected'
+                      const connectedDate = isConnected ? formatDateDDMMYY(ix.connectedAt || ix.lastChecked || ix.createdAt) : null
                       return (
                         <tr key={ix.id}>
                           <td>
@@ -798,8 +809,9 @@ function InboxesContent() {
                           </td>
                           <td className="td-muted" style={{ textTransform: 'capitalize' }}>{ix.provider}</td>
                           <td><span className={`badge ${statusClass(ix.connectionStatus)}`}>{statusLabel(ix.connectionStatus)}</span></td>
+                          <td className="td-muted text-sm">{connectedDate || '—'}</td>
                           <td><span className={`badge ${ix.status === 'active' ? 'badge-success' : 'badge-muted'}`}>{ix.status}</span></td>
-                          <td className="td-muted text-sm">{ix.lastChecked ? new Date(ix.lastChecked).toLocaleDateString() : 'Never'}</td>
+                          <td className="td-muted text-sm">{formatDateDDMMYY(ix.lastChecked) || 'Never'}</td>
                           <td>
                             <div className="flex gap-2">
                               <button className="btn btn-ghost btn-sm" onClick={() => setModal(ix)}>Edit</button>
