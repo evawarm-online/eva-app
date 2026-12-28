@@ -4,6 +4,7 @@ import { useToast } from '@/components/ToastProvider'
 import { useSearchParams } from 'next/navigation'
 import { Suspense } from 'react'
 import RichTextEditor from '@/components/RichTextEditor'
+import { useFitToPage } from '@/lib/useFitToPage'
 import { formatDateDDMMYY } from '@/lib/dateFormat'
 
 interface Client { id: string; name: string }
@@ -535,6 +536,7 @@ function InboxesContent() {
   const [filterGroup, setFilterGroup] = useState('')
   const [filterTeamMember, setFilterTeamMember] = useState('')
   const [viewMode, setViewMode] = useState<'list' | 'group' | 'client'>('list')
+  const fitTableRef = useFitToPage<HTMLDivElement>()
   const [expandedSections, setExpandedSections] = useState<Set<string>>(new Set())
   const [verifying, setVerifying] = useState(false)
   const [verifyResult, setVerifyResult] = useState<{ checked: number; connected: number; disconnected: number; details: { email: string; status: string; reason?: string }[] } | null>(null)
@@ -769,7 +771,7 @@ function InboxesContent() {
           <>
             {/* ── LIST VIEW ────────────────────────────────────────────────── */}
             {viewMode === 'list' && (
-              <div className="table-wrapper table-fit-screen">
+              <div className="table-wrapper table-fit-screen" ref={fitTableRef}>
                 <table>
                   <thead>
                     <tr>
