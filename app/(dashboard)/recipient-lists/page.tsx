@@ -1,6 +1,8 @@
 'use client'
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import { useToast } from '@/components/ToastProvider'
+import CsvUploadCard from '@/components/CsvUploadCard'
+import type { CsvEmailEntry } from '@/lib/csvEmails'
 
 interface RecipientList {
   id: string
@@ -37,7 +39,17 @@ interface Recipient {
   recipientListId?: string
 }
 
-// ── Create / Rename List Modal ─────────────────────────────────────────────────
+// ── Create / Edit List Modal ───────────────────────────────────────────────────
+interface AllRecipient {
+  id: string
+  email: string
+  name?: string | null
+  recipientListId?: string | null
+  recipientList?: { id: string; name: string } | null
+}
+
+const MAX_VISIBLE_ROWS = 300 // rows rendered at once; search narrows the rest
+
 function ListModal({ existing, onClose, onSave }: {
   existing?: RecipientList | null
   onClose: () => void
@@ -47,51 +59,294 @@ function ListModal({ existing, onClose, onSave }: {
   const [name, setName] = useState(existing?.name || '')
   const [description, setDescription] = useState(existing?.description || '')
   const [saving, setSaving] = useState(false)
+  const [allRecipients, setAllRecipients] = useState<AllRecipient[]>([])
+  const [loading, setLoading] = useState(true)
+  const [initialIds, setInitialIds] = useState<Set<string>>(new Set())
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
+  const [tab, setTab] = useState<'all' | 'selected' | 'unassigned'>('all')
+  const [search, setSearch] = useState('')
+  const [newEntries, setNewEntries] = useState<CsvEmailEntry[]>([])
+  const [csvSummary, setCsvSummary] = useState<{ total: number; matched: number } | null>(null)
+  const [authorizationConfirmed, setAuthorizationConfirmed] = useState(false)
+  const [authorizedClientName, setAuthorizedClientName] = useState(existing?.authorizedClientName || '')
+  const [authorizedBy, setAuthorizedBy] = useState(existing?.authorizedBy || '')
+  const [formError, setFormError] = useState('')
+
+  useEffect(() => {
+    let cancelled = false
+    fetch('/api/recipients')
+      .then(r => r.json())
+      .then((data: AllRecipient[]) => {
+        if (cancelled) return
+        const list = Array.isArray(data) ? data : []
+        setAllRecipients(list)
+        const inList = new Set(existing ? list.filter(r => r.recipientListId === existing.id).map(r => r.id) : [])
+        setInitialIds(inList)
+        setSelectedIds(new Set(inList))
+      })
+      .catch(() => toast('Could not load recipients', 'error'))
+      .finally(() => { if (!cancelled) setLoading(false) })
+    return () => { cancelled = true }
+  }, [existing, toast])
+
+  const unassignedCount = useMemo(() => allRecipients.filter(r => !r.recipientListId).length, [allRecipients])
+
+  const visible = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    return allRecipients.filter(r => {
+      if (tab === 'selected' && !selectedIds.has(r.id)) return false
+      if (tab === 'unassigned' && r.recipientListId) return false
+      return !q || r.email.toLowerCase().includes(q) || (r.name || '').toLowerCase().includes(q)
+    })
+  }, [allRecipients, tab, search, selectedIds])
+
+  const toAdd = useMemo(() => [...selectedIds].filter(id => !initialIds.has(id)), [selectedIds, initialIds])
+  const toRemove = useMemo(() => [...initialIds].filter(id => !selectedIds.has(id)), [selectedIds, initialIds])
+  const movingCount = useMemo(() => {
+    const ids = new Set(toAdd)
+    return allRecipients.filter(r => ids.has(r.id) && r.recipientListId && r.recipientListId !== existing?.id).length
+  }, [toAdd, allRecipients, existing])
+  const addingCount = toAdd.length + newEntries.length
+  const needsAttestation = addingCount > 0
+  const allVisibleSelected = visible.length > 0 && visible.every(r => selectedIds.has(r.id))
+
+  const toggle = (id: string) => setSelectedIds(prev => {
+    const next = new Set(prev)
+    if (next.has(id)) next.delete(id); else next.add(id)
+    return next
+  })
+
+  const toggleVisible = () => setSelectedIds(prev => {
+    const next = new Set(prev)
+    for (const r of visible) { if (allVisibleSelected) next.delete(r.id); else next.add(r.id) }
+    return next
+  })
+
+  const handleCsv = (entries: CsvEmailEntry[]) => {
+    const byEmail = new Map(allRecipients.map(r => [r.email.toLowerCase(), r.id]))
+    const matched: string[] = []
+    const missing: CsvEmailEntry[] = []
+    for (const entry of entries) {
+      const id = byEmail.get(entry.email)
+      if (id) matched.push(id); else missing.push(entry)
+    }
+    setSelectedIds(prev => new Set([...prev, ...matched]))
+    setNewEntries(missing)
+    setCsvSummary({ total: entries.length, matched: matched.length })
+    toast(`Parsed ${entries.length} email${entries.length !== 1 ? 's' : ''} from CSV`, 'success')
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    setFormError('')
     if (!name.trim()) { toast('Name is required', 'error'); return }
+    if (needsAttestation && (!authorizationConfirmed || !authorizedClientName.trim() || !authorizedBy.trim())) {
+      const msg = 'Please tick the authorization checkbox and fill in both Client organization and Authorized by (name).'
+      setFormError(msg)
+      toast(msg, 'error')
+      return
+    }
     setSaving(true)
     try {
-      const res = await fetch(
-        existing ? `/api/recipient-lists/${existing.id}` : '/api/recipient-lists',
-        {
-          method: existing ? 'PUT' : 'POST',
+      const res = await fetch(existing ? `/api/recipient-lists/${existing.id}` : '/api/recipient-lists', {
+        method: existing ? 'PUT' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: name.trim(), description: description.trim() || null }),
+      })
+      const list = await res.json()
+      if (!res.ok) { toast(list.error || 'Failed', 'error'); return }
+      const listId: string = existing?.id || list.id
+
+      const parts: string[] = []
+      if (addingCount > 0) {
+        const emailById = new Map(allRecipients.map(r => [r.id, r.email]))
+        const entries = [
+          ...toAdd.map(id => ({ email: emailById.get(id) || '' })).filter(x => x.email),
+          ...newEntries.map(x => ({ email: x.email, name: x.name || undefined })),
+        ]
+        const addRes = await fetch(`/api/recipient-lists/${listId}/recipients`, {
+          method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name: name.trim(), description: description.trim() || null }),
+          body: JSON.stringify({
+            entries,
+            authorizationConfirmed,
+            authorizedClientName: authorizedClientName.trim(),
+            authorizedBy: authorizedBy.trim(),
+          }),
+        })
+        const addData = await addRes.json()
+        if (!addRes.ok) {
+          const msg = `List saved, but adding recipients failed: ${addData.error || 'error'}`
+          setFormError(msg)
+          toast(msg, 'error')
+          onSave()
+          return
         }
-      )
-      if (!res.ok) { const err = await res.json(); toast(err.error || 'Failed', 'error'); return }
-      toast(existing ? 'List renamed' : 'List created', 'success')
+        if (addData.created) parts.push(`${addData.created} new`)
+        if (addData.assigned) parts.push(`${addData.assigned} added`)
+      }
+      if (toRemove.length > 0) {
+        const rmRes = await fetch('/api/recipients/bulk-actions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'unassign', ids: toRemove }),
+        })
+        if (!rmRes.ok) toast('Some recipients could not be removed from the list', 'error')
+        else parts.push(`${toRemove.length} removed`)
+      }
+      toast(`${existing ? 'List updated' : 'List created'}${parts.length ? ` · ${parts.join(', ')}` : ''}`, 'success')
       onSave(); onClose()
-    } catch { toast('Network error', 'error') }
-    finally { setSaving(false) }
+    } catch {
+      toast('Network error', 'error')
+    } finally { setSaving(false) }
   }
+
+  const tabBtn = (key: typeof tab, label: string) => (
+    <button type="button" onClick={() => setTab(key)} style={{
+      padding: '4px 12px', borderRadius: 999, fontSize: 12, fontWeight: 600, cursor: 'pointer',
+      border: `1px solid ${tab === key ? 'var(--accent)' : 'var(--border)'}`,
+      background: tab === key ? 'var(--accent)' : 'transparent',
+      color: tab === key ? '#fff' : 'var(--text-muted)',
+    }}>{label}</button>
+  )
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal" onClick={e => e.stopPropagation()}>
+      <div className="modal" style={{ maxWidth: 640 }} onClick={e => e.stopPropagation()}>
         <div className="modal-header">
-          <h2 className="modal-title">{existing ? 'Rename List' : 'Create Recipient List'}</h2>
+          <h2 className="modal-title">{existing ? '✏️ Edit List' : 'Create Recipient List'}</h2>
           <button className="btn btn-ghost" onClick={onClose}>✕</button>
         </div>
         <form onSubmit={handleSubmit}>
           <div className="modal-body">
-            <div className="form-group">
-              <label className="form-label">List Name *</label>
-              <input className="form-input" required value={name}
-                onChange={e => setName(e.target.value)} placeholder="e.g. HR Announcements — Oct 2026" autoFocus />
+            <div className="two-col" style={{ gap: 12 }}>
+              <div className="form-group">
+                <label className="form-label">List Name *</label>
+                <input className="form-input" required value={name}
+                  onChange={e => setName(e.target.value)} placeholder="e.g. HR Announcements — Oct 2026" autoFocus />
+              </div>
+              <div className="form-group">
+                <label className="form-label">Description (optional)</label>
+                <input className="form-input" value={description}
+                  onChange={e => setDescription(e.target.value)} placeholder="Short description of this list" />
+              </div>
             </div>
-            <div className="form-group">
-              <label className="form-label">Description (optional)</label>
-              <input className="form-input" value={description}
-                onChange={e => setDescription(e.target.value)} placeholder="Short description of this list" />
+
+            <CsvUploadCard
+              title="Upload Recipient CSV"
+              description="Auto-select matching recipients from a CSV file and add emails not yet in the system"
+              onParsed={handleCsv}>
+              {csvSummary && (
+                <>
+                  <span>{csvSummary.total} email{csvSummary.total !== 1 ? 's' : ''} in file · <strong>{csvSummary.matched}</strong> existing recipient{csvSummary.matched !== 1 ? 's' : ''} selected below</span>
+                  {newEntries.length > 0 && (
+                    <span style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <span><strong>{newEntries.length}</strong> new recipient{newEntries.length !== 1 ? 's' : ''} will be created in this list</span>
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => setNewEntries([])}>Don&apos;t create</button>
+                    </span>
+                  )}
+                </>
+              )}
+            </CsvUploadCard>
+
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+              <label className="form-label" style={{ marginBottom: 0 }}>
+                Assigned Recipients ({selectedIds.size} / {allRecipients.length})
+              </label>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={toggleVisible} disabled={visible.length === 0}>
+                {allVisibleSelected ? 'Deselect Visible' : 'Select Visible'}
+              </button>
             </div>
+            <div style={{ display: 'flex', gap: 6, marginBottom: 8, flexWrap: 'wrap' }}>
+              {tabBtn('all', `All (${allRecipients.length})`)}
+              {tabBtn('selected', `Selected (${selectedIds.size})`)}
+              {tabBtn('unassigned', `Unassigned (${unassignedCount})`)}
+            </div>
+            <div style={{ border: '1px solid var(--border)', borderRadius: 8, marginBottom: 14 }}>
+              <div style={{ padding: 8, borderBottom: '1px solid var(--border)' }}>
+                <input className="form-input" style={{ marginBottom: 0 }} placeholder="Search recipients..."
+                  value={search} onChange={e => setSearch(e.target.value)} />
+              </div>
+              <div style={{ maxHeight: 260, overflowY: 'auto' }}>
+                {loading ? (
+                  <div className="empty-state" style={{ padding: 20 }}><div className="spinner" /></div>
+                ) : visible.length === 0 ? (
+                  <div className="empty-state" style={{ padding: 20, fontSize: 13 }}>
+                    {allRecipients.length === 0 ? 'No recipients yet. Upload a CSV above to add some.' : 'No recipients match.'}
+                  </div>
+                ) : (
+                  <>
+                    {visible.slice(0, MAX_VISIBLE_ROWS).map(r => {
+                      const otherList = r.recipientListId && r.recipientListId !== existing?.id ? r.recipientList?.name || 'another list' : null
+                      return (
+                        <label key={r.id} style={{
+                          display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', cursor: 'pointer',
+                          borderBottom: '1px solid var(--border)',
+                          background: selectedIds.has(r.id) ? 'rgba(99,102,241,0.06)' : 'transparent',
+                        }}>
+                          <input type="checkbox" checked={selectedIds.has(r.id)} onChange={() => toggle(r.id)} />
+                          <span className="font-mono" style={{ fontSize: 13, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {r.email}
+                            {r.name && <span style={{ color: 'var(--text-muted)', fontFamily: 'inherit' }}> · {r.name}</span>}
+                          </span>
+                          {otherList && (
+                            <span className="badge badge-sm" style={{ fontSize: 10, flexShrink: 0 }} title="Selecting moves this recipient into this list">
+                              in {otherList}
+                            </span>
+                          )}
+                        </label>
+                      )
+                    })}
+                    {visible.length > MAX_VISIBLE_ROWS && (
+                      <div style={{ padding: '8px 12px', fontSize: 12, color: 'var(--text-muted)' }}>
+                        Showing first {MAX_VISIBLE_ROWS} of {visible.length}. Search to narrow; Select Visible covers all {visible.length}.
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+            {movingCount > 0 && (
+              <p style={{ fontSize: 12, color: 'var(--warning)', marginTop: -6, marginBottom: 12 }}>
+                ⚠ {movingCount} selected recipient{movingCount !== 1 ? 's are' : ' is'} in another list and will be moved here.
+              </p>
+            )}
+
+            {needsAttestation && (
+              <div style={{ border: '1px solid var(--border)', borderRadius: 10, padding: '14px 16px', background: 'var(--bg-secondary, rgba(99,102,241,0.04))' }}>
+                <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10, cursor: 'pointer', fontSize: 12.5, lineHeight: 1.5, marginBottom: 12 }}>
+                  <input type="checkbox" checked={authorizationConfirmed}
+                    onChange={e => { setAuthorizationConfirmed(e.target.checked); if (formError) setFormError('') }}
+                    style={{ marginTop: 3, width: 16, height: 16, flexShrink: 0, cursor: 'pointer' }} />
+                  <span>
+                    I confirm these recipients are employees of the client organization named below, and that the client has authorized Evawarm to send internal staff email to them.
+                  </span>
+                </label>
+                <div className="two-col" style={{ gap: 10 }}>
+                  <div className="form-group" style={{ marginBottom: 0 }}>
+                    <label className="form-label" htmlFor="edit-auth-client-org">Client organization *</label>
+                    <input id="edit-auth-client-org" type="text" className="form-input" maxLength={255}
+                      value={authorizedClientName} placeholder="e.g. Acme Corp"
+                      onChange={e => { setAuthorizedClientName(e.target.value); if (formError) setFormError('') }} />
+                  </div>
+                  <div className="form-group" style={{ marginBottom: 0 }}>
+                    <label className="form-label" htmlFor="edit-auth-by-name">Authorized by (name) *</label>
+                    <input id="edit-auth-by-name" type="text" className="form-input" maxLength={255}
+                      value={authorizedBy} placeholder="e.g. Jane Doe"
+                      onChange={e => { setAuthorizedBy(e.target.value); if (formError) setFormError('') }} />
+                  </div>
+                </div>
+              </div>
+            )}
+            {formError && (
+              <p role="alert" style={{ color: '#ef4444', fontSize: 12, marginTop: 10, marginBottom: 0, fontWeight: 500 }}>⚠ {formError}</p>
+            )}
           </div>
           <div className="modal-footer">
             <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
-            <button type="submit" className="btn btn-primary" disabled={saving}>
-              {saving ? 'Saving...' : existing ? 'Rename' : 'Create List'}
+            <button type="submit" className="btn btn-primary"
+              disabled={saving || loading || (needsAttestation && (!authorizationConfirmed || !authorizedClientName.trim() || !authorizedBy.trim()))}>
+              {saving ? 'Saving...' : existing ? `Save Changes (${selectedIds.size + newEntries.length})` : `Create List${selectedIds.size + newEntries.length > 0 ? ` (${selectedIds.size + newEntries.length})` : ''}`}
             </button>
           </div>
         </form>
@@ -650,7 +905,7 @@ function ListCard({ list, onSelect, onRename, onDelete }: {
       {/* Footer actions */}
       <div style={{ display: 'flex', gap: 8, paddingTop: 4, borderTop: '1px solid var(--border)' }}>
         <button className="btn btn-primary btn-sm" style={{ flex: 1 }} onClick={onSelect}>View / Add</button>
-        <button className="btn btn-ghost btn-sm" onClick={onRename}>✏ Rename</button>
+        <button className="btn btn-ghost btn-sm" onClick={onRename}>✏ Edit</button>
         <button className="btn btn-danger btn-sm" onClick={onDelete}>🗑</button>
       </div>
     </div>

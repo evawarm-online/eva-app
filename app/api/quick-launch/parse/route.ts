@@ -71,6 +71,7 @@ export async function POST(req: Request) {
             provider: true,
             connectionStatus: true,
             status: true,
+            defaultMessageSet: { select: { id: true, name: true, subject: true } },
           },
         })
       : []
@@ -88,13 +89,20 @@ export async function POST(req: Request) {
           provider: null,
           connectionStatus: 'missing',
           status: 'missing',
+          contentName: null,
+          contentSubject: null,
         }
       }
       if (dbInbox.connectionStatus === 'disconnected' || dbInbox.status !== 'active') {
         errors.push(`Inbox "${ix.email}" is ${dbInbox.connectionStatus === 'disconnected' ? 'disconnected' : 'inactive'} and cannot send.`)
       }
+      if (!dbInbox.defaultMessageSet) {
+        errors.push(`Inbox "${ix.email}" has no content assigned. Assign content to it on the Inboxes page first.`)
+      }
       return {
         ...ix,
+        contentName: dbInbox.defaultMessageSet?.name ?? null,
+        contentSubject: dbInbox.defaultMessageSet?.subject ?? null,
         existsInDb: true,
         inboxId: dbInbox.id,
         provider: dbInbox.provider,
@@ -105,7 +113,6 @@ export async function POST(req: Request) {
 
     const preview = {
       campaign: parsed.campaign,
-      contents: parsed.contents,
       recipientLists: parsed.recipientLists,
       inboxes: enrichedInboxes,
       slots: parsed.slots,

@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 
 // POST /api/recipients/bulk-actions
-// body: { action: 'activate' | 'deactivate' | 'delete', ids: string[] }
+// body: { action: 'activate' | 'deactivate' | 'unassign' | 'delete', ids: string[] }
 export async function POST(req: Request) {
   try {
     const body = await req.json()
@@ -26,6 +26,15 @@ export async function POST(req: Request) {
         data: { status: 'inactive' },
       })
       return NextResponse.json({ ok: true, affected: ids.length })
+    }
+
+    if (action === 'unassign') {
+      // Remove from their recipient list; the recipient records are kept
+      const { count } = await prisma.recipient.updateMany({
+        where: { id: { in: ids } },
+        data: { recipientListId: null },
+      })
+      return NextResponse.json({ ok: true, affected: count })
     }
 
     if (action === 'delete') {

@@ -14,14 +14,6 @@ interface PreviewCampaign {
   timezone: string
 }
 
-interface PreviewContentItem {
-  contentId: string
-  name: string
-  subject: string
-  body: string
-  replyTo: string | null
-}
-
 interface PreviewRecipientList {
   setId: string
   name: string
@@ -34,8 +26,8 @@ interface PreviewInbox {
   recipientSetIds: string[]
   recipientCount: number
   scheduledCount: number
-  contentId: string
-  contentName: string
+  contentName: string | null
+  contentSubject: string | null
   slotBreakdown: Array<{ date: string; startTime: string; count: number }>
   existsInDb: boolean
   inboxId: string | null
@@ -54,7 +46,6 @@ interface PreviewSlot {
 
 interface QuickLaunchPreviewData {
   campaign: PreviewCampaign | null
-  contents: PreviewContentItem[]
   recipientLists: PreviewRecipientList[]
   inboxes: PreviewInbox[]
   slots: PreviewSlot[]
@@ -81,7 +72,6 @@ interface ExecuteSuccess {
   groupId: string
   slotsCreated: number
   created: number
-  messageSetsCreated: number
   recipientListsProcessed: number
 }
 
@@ -89,7 +79,6 @@ const SHEET_META: Record<string, { icon: string; color: string }> = {
   Campaign: { icon: '🎯', color: '#8b5cf6' },
   Inboxes: { icon: '📥', color: '#3b82f6' },
   Recipients: { icon: '👥', color: '#10b981' },
-  Content: { icon: '📝', color: '#f59e0b' },
   Schedule: { icon: '📅', color: '#ec4899' },
 }
 
@@ -98,7 +87,7 @@ const LAUNCH_HIGHLIGHTS = [
   'Inboxes linked to the group',
   'Recipient list(s) created (if new)',
   'Recipients added / linked (de-duped)',
-  'Content template created (if new)',
+  'Each inbox sends its content assigned on the Inboxes page',
   'Schedule plan + slots + all email jobs queued',
   'Reflects in: Groups, Recipient Lists, Schedule, Queue',
 ]
@@ -241,7 +230,7 @@ export default function QuickLaunchPage() {
             <span>Quick Launch</span>
           </h1>
           <p className="page-subtitle">
-            Upload an Excel (.xlsx) file with 5 sheet tabs to set up an entire send in one go
+            Upload an Excel (.xlsx) file with 4 sheet tabs to set up an entire send in one go
           </p>
         </div>
         <button
@@ -384,9 +373,8 @@ export default function QuickLaunchPage() {
               <p style={{ fontSize: 13, marginBottom: 12 }}>
                 Plan <strong>{launchResult.planName}</strong> created with{' '}
                 <strong>{launchResult.slotsCreated}</strong> slot(s),{' '}
-                <strong>{launchResult.created}</strong> scheduled email(s),{' '}
-                <strong>{launchResult.recipientListsProcessed}</strong> recipient set(s), and{' '}
-                <strong>{launchResult.messageSetsCreated}</strong> new content template(s).
+                <strong>{launchResult.created}</strong> scheduled email(s), and{' '}
+                <strong>{launchResult.recipientListsProcessed}</strong> recipient set(s).
               </p>
               <div style={{ display: 'flex', gap: 10 }}>
                 <Link href="/queue" className="btn btn-primary">
@@ -476,37 +464,6 @@ export default function QuickLaunchPage() {
                 </div>
               </div>
 
-              {/* Content Templates */}
-              <div>
-                <h3 style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 8 }}>
-                  Content Templates ({preview.contents.length})
-                </h3>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
-                  {preview.contents.map(c => (
-                    <div
-                      key={c.contentId}
-                      style={{
-                        background: 'var(--bg-secondary)',
-                        border: '1px solid var(--border)',
-                        borderRadius: 8,
-                        padding: 10,
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-                        <span className="badge badge-primary">{c.contentId}</span>
-                        <strong style={{ fontSize: 13 }}>{c.name}</strong>
-                      </div>
-                      <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 2 }}>
-                        Subject: <span style={{ color: 'var(--text-primary)' }}>{c.subject}</span>
-                      </div>
-                      {c.replyTo && (
-                        <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Reply-To: {c.replyTo}</div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-
               {/* Per-Inbox Mappings */}
               <div>
                 <h3 style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 8 }}>
@@ -542,8 +499,16 @@ export default function QuickLaunchPage() {
                             </div>
                           </td>
                           <td>
-                            <span className="badge badge-primary">{ix.contentId}</span>{' '}
-                            <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{ix.contentName}</span>
+                            {ix.contentName ? (
+                              <>
+                                <span className="badge badge-primary">{ix.contentName}</span>
+                                {ix.contentSubject && (
+                                  <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>{ix.contentSubject}</div>
+                                )}
+                              </>
+                            ) : (
+                              <span className="badge badge-danger">No content assigned</span>
+                            )}
                           </td>
                           <td>
                             <strong>{ix.scheduledCount}</strong> / {ix.recipientCount}
@@ -655,7 +620,7 @@ export default function QuickLaunchPage() {
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
                 <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                   {parseResult?.valid
-                    ? 'Ready to create templates, recipient lists, group assignments, and queued sends.'
+                    ? 'Ready to create recipient lists, group assignments, and queued sends.'
                     : 'Resolve all validation errors above before launching.'}
                 </span>
                 <button

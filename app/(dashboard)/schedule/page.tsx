@@ -3,6 +3,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { useToast } from '@/components/ToastProvider'
 import ScheduleSlotCard from '@/components/schedule/ScheduleSlotCard'
 import AddMultipleDatesModal from '@/components/schedule/AddMultipleDatesModal'
+import CsvUploadCard from '@/components/CsvUploadCard'
 import ScheduleConflictWarning from '@/components/schedule/ScheduleConflictWarning'
 import type { SlotConfig } from '@/lib/scheduleEngine'
 
@@ -421,6 +422,8 @@ export default function SchedulePage() {
   const [modal, setModal]               = useState<ModalKind | null>(null)
   const [multiDateRowId, setMultiDate]  = useState<string | null>(null)
   const [listGroupFilter, setListGroupFilter] = useState<Record<string, string>>({}) // rowId → group label filter
+  // rowId → result of the last sender CSV upload in the "Confirm Sender Inboxes" popup
+  const [senderCsvResult, setSenderCsvResult] = useState<Record<string, { total: number; matched: number; notInGroup: string[] }>>({})
 
   const [submitting, setSubmitting] = useState(false)
   const [detailRowId, setDetailRowId] = useState<string | null>(null)
@@ -907,6 +910,37 @@ export default function SchedulePage() {
                 <div style={{ marginBottom: 12, padding: '10px 14px', borderRadius: 8, background: 'rgba(99,102,241,0.08)', border: '1px solid rgba(99,102,241,0.2)', fontSize: 12, color: '#4338ca' }}>
                   ✅ All <strong>{modalInboxes.length}</strong> inboxes in this group were auto-selected. Deselect any you don't want to include.
                 </div>
+                <CsvUploadCard
+                  key={modalRow.id}
+                  light
+                  title="Upload Sender CSV"
+                  description="Select only the inboxes listed in a CSV file. Inboxes not in the file are deselected."
+                  onParsed={entries => {
+                    const byEmail = new Map(modalInboxes.map(i => [i.email.toLowerCase(), i.id]))
+                    const matchedIds: string[] = []
+                    const notInGroup: string[] = []
+                    for (const { email } of entries) {
+                      const id = byEmail.get(email)
+                      if (id) matchedIds.push(id); else notInGroup.push(email)
+                    }
+                    updateRow(modalRow.id, { inboxIds: matchedIds })
+                    setSenderCsvResult(prev => ({ ...prev, [modalRow.id]: { total: entries.length, matched: matchedIds.length, notInGroup } }))
+                    toast(`${matchedIds.length} of ${entries.length} sender${entries.length !== 1 ? 's' : ''} from CSV selected`, matchedIds.length > 0 ? 'success' : 'error')
+                  }}>
+                  {senderCsvResult[modalRow.id] && (() => {
+                    const r = senderCsvResult[modalRow.id]
+                    return (
+                      <>
+                        <span>{r.total} email{r.total !== 1 ? 's' : ''} in file · <strong>{r.matched}</strong> inbox{r.matched !== 1 ? 'es' : ''} selected below</span>
+                        {r.notInGroup.length > 0 && (
+                          <span style={{ color: '#d97706' }}>
+                            ⚠ {r.notInGroup.length} not in this group, skipped: {r.notInGroup.slice(0, 3).join(', ')}{r.notInGroup.length > 3 ? '…' : ''}
+                          </span>
+                        )}
+                      </>
+                    )
+                  })()}
+                </CsvUploadCard>
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 10 }}>
                   <button className="btn btn-ghost btn-sm" onClick={() =>
                     updateRow(modalRow.id, { inboxIds: modalRow.inboxIds.length === modalInboxes.length ? [] : modalInboxes.map(i => i.id) })}>

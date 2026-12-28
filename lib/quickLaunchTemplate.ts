@@ -20,11 +20,12 @@ export const QUICK_LAUNCH_SHEET_GUIDE: SheetGuideItem[] = [
   },
   {
     sheet: 'Inboxes',
-    purpose: 'Per-inbox mapping to recipient sets and content',
-    columns: ['email', 'recipient_set_id', 'content_id'],
+    purpose: 'Per-inbox mapping to recipient sets',
+    columns: ['email', 'recipient_set_id'],
     notes: [
-      'Map each inbox to its recipient_set_id (comma-separated for multiple) and content_id from the other sheets.',
-      'Falls back automatically if only 1 recipient set or 1 content row exists.',
+      'Map each inbox to its recipient_set_id (comma-separated for multiple) from the Recipients sheet.',
+      'Falls back automatically if only 1 recipient set exists.',
+      'Each inbox sends the content assigned to it on the Inboxes page; assign content there before launching.',
     ],
   },
   {
@@ -34,15 +35,6 @@ export const QUICK_LAUNCH_SHEET_GUIDE: SheetGuideItem[] = [
     notes: [
       '2 columns per set (name + email): put Set ID & List Name in Row 1, name & email headers in Row 2, and paste 30–40+ rows below.',
       'Legacy 4-column format (recipient_set_id | list_name | email | name) with fill-down is also supported.',
-    ],
-  },
-  {
-    sheet: 'Content',
-    purpose: 'One or more reusable email templates',
-    columns: ['content_id', 'name', 'subject', 'body', 'reply_to'],
-    notes: [
-      'Give each template a unique content_id (e.g. CNT-1, CNT-2).',
-      'Supports {{name}} and {{email}} variables in subject and body.',
     ],
   },
   {
@@ -66,8 +58,9 @@ function futureDateString(daysAhead: number): string {
 }
 
 /**
- * Builds the 5-sheet Quick Launch .xlsx workbook using the 2-column-per-set
- * Recipients layout, multi-content sheet, and per-inbox mapping columns.
+ * Builds the 4-sheet Quick Launch .xlsx workbook using the 2-column-per-set
+ * Recipients layout and per-inbox mapping columns. Content is not part of the
+ * workbook: each inbox sends the content assigned to it on the Inboxes page.
  */
 export function buildQuickLaunchTemplateWorkbook(): XLSX.WorkBook {
   const wb = XLSX.utils.book_new()
@@ -81,12 +74,12 @@ export function buildQuickLaunchTemplateWorkbook(): XLSX.WorkBook {
   XLSX.utils.book_append_sheet(wb, wsCampaign, 'Campaign')
 
   const inboxesAoA = [
-    ['email', 'recipient_set_id', 'content_id'],
-    ['sender1@example.com', 'REC-1', 'CNT-1'],
-    ['sender2@example.com', 'REC-1, REC-2', 'CNT-2'],
+    ['email', 'recipient_set_id'],
+    ['sender1@example.com', 'REC-1'],
+    ['sender2@example.com', 'REC-1, REC-2'],
   ]
   const wsInboxes = XLSX.utils.aoa_to_sheet(inboxesAoA)
-  wsInboxes['!cols'] = [{ wch: 28 }, { wch: 22 }, { wch: 14 }]
+  wsInboxes['!cols'] = [{ wch: 28 }, { wch: 22 }]
   XLSX.utils.book_append_sheet(wb, wsInboxes, 'Inboxes')
 
   const recipientsAoA = [
@@ -98,27 +91,6 @@ export function buildQuickLaunchTemplateWorkbook(): XLSX.WorkBook {
   const wsRecipients = XLSX.utils.aoa_to_sheet(recipientsAoA)
   wsRecipients['!cols'] = [{ wch: 20 }, { wch: 28 }, { wch: 20 }, { wch: 28 }]
   XLSX.utils.book_append_sheet(wb, wsRecipients, 'Recipients')
-
-  const contentAoA = [
-    ['content_id', 'name', 'subject', 'body', 'reply_to'],
-    [
-      'CNT-1',
-      'Staff Notice A',
-      'Quarterly Internal Update for {{name}}',
-      '<p>Hi {{name}},</p><p>Please review this week&apos;s internal team update.</p>',
-      'hr@company.com',
-    ],
-    [
-      'CNT-2',
-      'Staff Notice B',
-      'Operations Reminder — {{name}}',
-      '<p>Hi {{name}},</p><p>Quick reminder about Friday&apos;s all-hands meeting.</p>',
-      'hr@company.com',
-    ],
-  ]
-  const wsContent = XLSX.utils.aoa_to_sheet(contentAoA)
-  wsContent['!cols'] = [{ wch: 14 }, { wch: 22 }, { wch: 34 }, { wch: 52 }, { wch: 24 }]
-  XLSX.utils.book_append_sheet(wb, wsContent, 'Content')
 
   const scheduleAoA = [
     ['date', 'start_time', 'emails_per_inbox', 'interval_minutes'],

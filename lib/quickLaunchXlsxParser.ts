@@ -8,14 +8,6 @@ export interface ParsedCampaign {
   timezone: string
 }
 
-export interface ParsedContentItem {
-  contentId: string
-  name: string
-  subject: string
-  body: string
-  replyTo: string | null
-}
-
 export interface ParsedRecipientEntry {
   email: string
   name: string | null
@@ -32,8 +24,6 @@ export interface ParsedInboxMapping {
   recipientSetIds: string[]
   recipientCount: number
   scheduledCount: number
-  contentId: string
-  contentName: string
   slotBreakdown: { date: string; startTime: string; count: number }[]
 }
 
@@ -50,7 +40,6 @@ export interface QuickLaunchParseResult {
   errors: string[]
   warnings: string[]
   campaign: ParsedCampaign | null
-  contents: ParsedContentItem[]
   recipientLists: Array<{
     setId: string
     name: string
@@ -323,13 +312,11 @@ export function parseQuickLaunchWorkbook(input: ArrayBuffer | Buffer): QuickLaun
   const wsCampaign = findSheet(wb, 'Campaign')
   const wsInboxes = findSheet(wb, 'Inboxes')
   const wsRecipients = findSheet(wb, 'Recipients')
-  const wsContent = findSheet(wb, 'Content')
   const wsSchedule = findSheet(wb, 'Schedule')
 
   if (!wsCampaign) errors.push('Missing required sheet: "Campaign"')
   if (!wsInboxes) errors.push('Missing required sheet: "Inboxes"')
   if (!wsRecipients) errors.push('Missing required sheet: "Recipients"')
-  if (!wsContent) errors.push('Missing required sheet: "Content"')
   if (!wsSchedule) errors.push('Missing required sheet: "Schedule"')
 
   if (errors.length > 0) {
@@ -338,7 +325,6 @@ export function parseQuickLaunchWorkbook(input: ArrayBuffer | Buffer): QuickLaun
       errors,
       warnings,
       campaign: null,
-      contents: [],
       recipientLists: [],
       inboxes: [],
       slots: [],
@@ -389,61 +375,12 @@ export function parseQuickLaunchWorkbook(input: ArrayBuffer | Buffer): QuickLaun
     }
   }
 
-  // ── 2. Content sheet ────────────────────────────────────────────────────────
-  const contents: ParsedContentItem[] = []
-  const contentMap = new Map<string, ParsedContentItem>()
-  const contentGrid = sheetToGrid(wsContent!)
-  if (contentGrid.length < 2) {
-    errors.push('Content sheet must have a header row and at least 1 content template.')
-  } else {
-    const h = (contentGrid[0] || []).map(normHeader)
-    const idxId = h.indexOf('content_id')
-    const idxName = h.indexOf('name')
-    const idxSubj = h.indexOf('subject')
-    const idxBody = h.indexOf('body')
-    const idxReply = h.indexOf('reply_to')
-
-    if (idxId === -1 || idxName === -1 || idxSubj === -1 || idxBody === -1) {
-      errors.push('Content sheet must include headers: content_id, name, subject, body (and optional reply_to).')
-    } else {
-      for (let r = 1; r < contentGrid.length; r++) {
-        const row = contentGrid[r] || []
-        if (!row.some(c => cellStr(c) !== '')) continue
-        const contentId = cellStr(row[idxId])
-        const name = cellStr(row[idxName])
-        const subject = cellStr(row[idxSubj])
-        const body = cellStr(row[idxBody])
-        const replyTo = idxReply >= 0 ? cellStr(row[idxReply]) : ''
-
-        if (!contentId) {
-          errors.push(`Content row ${r + 1}: content_id is required.`)
-          continue
-        }
-        if (contentMap.has(contentId)) {
-          errors.push(`Content row ${r + 1}: duplicate content_id "${contentId}".`)
-          continue
-        }
-        if (!name) errors.push(`Content "${contentId}": name is required.`)
-        if (!subject) errors.push(`Content "${contentId}": subject is required.`)
-        if (!body) errors.push(`Content "${contentId}": body is required.`)
-        if (replyTo && !isValidEmail(replyTo)) {
-          errors.push(`Content "${contentId}": invalid reply_to email "${replyTo}".`)
-        }
-
-        const item: ParsedContentItem = {
-          contentId,
-          name,
-          subject,
-          body,
-          replyTo: replyTo || null,
-        }
-        contentMap.set(contentId, item)
-        contents.push(item)
-      }
-      if (contents.length === 0) {
-        errors.push('Content sheet has no content rows.')
-      }
-    }
+  // ── 2. Content ──────────────────────────────────────────────────────────────
+  // Content is no longer part of the workbook: each inbox sends the content
+  // assigned to it on the Inboxes page. Older workbooks may still carry a
+  // Content sheet or content_id column; both are ignored.
+  if (findSheet(wb, 'Content')) {
+    warnings.push('The "Content" sheet is ignored. Each inbox sends the content assigned to it on the Inboxes page.')
   }
 
   // ── 3. Recipients sheet ─────────────────────────────────────────────────────
@@ -461,13 +398,10 @@ export function parseQuickLaunchWorkbook(input: ArrayBuffer | Buffer): QuickLaun
   interface RawInboxRow {
     email: string
     recipientSetIds: string[]
-    contentId: string
-    contentName: string
   }
   const rawInboxes: RawInboxRow[] = []
   const seenInboxes = new Set<string>()
   const onlySetId = recipientSetsMap.size === 1 ? Array.from(recipientSetsMap.keys())[0] : null
-  const onlyContent = contents.length === 1 ? contents[0] : null
 
   const inboxGrid = sheetToGrid(wsInboxes!)
   if (inboxGrid.length < 2) {
@@ -476,7 +410,6 @@ export function parseQuickLaunchWorkbook(input: ArrayBuffer | Buffer): QuickLaun
     const h = (inboxGrid[0] || []).map(normHeader)
     const idxEmail = h.findIndex(col => col === 'email' || col === 'inbox_email')
     const idxSetIds = h.findIndex(col => col === 'recipient_set_id' || col === 'recipient_set_ids' || col === 'set_id')
-    const idxContentId = h.findIndex(col => col === 'content_id')
 
     if (idxEmail === -1) {
       errors.push('Inboxes sheet must include an "email" column.')
@@ -513,24 +446,7 @@ export function parseQuickLaunchWorkbook(input: ArrayBuffer | Buffer): QuickLaun
         }
         recipientSetIds = [...new Set(recipientSetIds)]
 
-        let contentId = idxContentId >= 0 ? cellStr(row[idxContentId]) : ''
-        if (!contentId) {
-          if (onlyContent) {
-            contentId = onlyContent.contentId
-          } else {
-            errors.push(`Inboxes row ${r + 1} (${email}): content_id is required when multiple content templates exist.`)
-          }
-        } else if (!contentMap.has(contentId)) {
-          errors.push(`Inboxes row ${r + 1} (${email}): unknown content_id "${contentId}".`)
-        }
-
-        const matchedContent = contentMap.get(contentId)
-        rawInboxes.push({
-          email,
-          recipientSetIds,
-          contentId,
-          contentName: matchedContent?.name || contentId,
-        })
+        rawInboxes.push({ email, recipientSetIds })
       }
       if (rawInboxes.length === 0) {
         errors.push('Inboxes sheet has no valid inbox rows.')
@@ -657,8 +573,6 @@ export function parseQuickLaunchWorkbook(input: ArrayBuffer | Buffer): QuickLaun
       recipientSetIds: ix.recipientSetIds,
       recipientCount,
       scheduledCount,
-      contentId: ix.contentId,
-      contentName: ix.contentName,
       slotBreakdown,
     }
   })
@@ -682,7 +596,6 @@ export function parseQuickLaunchWorkbook(input: ArrayBuffer | Buffer): QuickLaun
     errors,
     warnings,
     campaign,
-    contents,
     recipientLists,
     inboxes,
     slots,

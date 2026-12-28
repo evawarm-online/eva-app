@@ -117,12 +117,15 @@ export async function POST(req: Request) {
 
     const missingInboxes: string[] = []
     const inactiveInboxes: string[] = []
+    const noContentInboxes: string[] = []
     for (const ix of parsed.inboxes) {
       const dbInbox = inboxByEmail.get(ix.email.trim().toLowerCase())
       if (!dbInbox) {
         missingInboxes.push(ix.email)
       } else if (dbInbox.connectionStatus === 'disconnected' || dbInbox.status !== 'active') {
         inactiveInboxes.push(ix.email)
+      } else if (!dbInbox.defaultMessageSetId) {
+        noContentInboxes.push(ix.email)
       }
     }
     if (missingInboxes.length > 0) {
@@ -137,52 +140,24 @@ export async function POST(req: Request) {
         { status: 400 }
       )
     }
-
-    // 5. Create missing MessageSet templates (contents[])
-    const existingMessageSets = await prisma.messageSet.findMany({
-      select: { id: true, name: true },
-    })
-    const messageSetByName = new Map(existingMessageSets.map(m => [m.name.trim().toLowerCase(), m]))
-    const contentIdToMessageSetId = new Map<string, string>()
-    let messageSetsCreated = 0
-
-    for (const contentItem of parsed.contents) {
-      const key = contentItem.name.trim().toLowerCase()
-      let ms = messageSetByName.get(key)
-      if (!ms) {
-        ms = await prisma.messageSet.create({
-          data: {
-            name: contentItem.name,
-            subject: contentItem.subject,
-            message: contentItem.body,
-            replyTo: contentItem.replyTo,
-            status: 'active',
-          },
-          select: { id: true, name: true },
-        })
-        messageSetByName.set(key, ms)
-        messageSetsCreated++
-      }
-      contentIdToMessageSetId.set(contentItem.contentId, ms.id)
+    if (noContentInboxes.length > 0) {
+      return NextResponse.json(
+        { error: `Cannot schedule: no content assigned to ${noContentInboxes.join(', ')}. Assign content on the Inboxes page first.` },
+        { status: 400 }
+      )
     }
 
-    // 6. Assign inboxes to sender group & sync defaultMessageSetId
+    // 5. Assign inboxes to the sender group (each keeps its own assigned content)
     const inboxUpdates: Promise<unknown>[] = []
     for (const ix of parsed.inboxes) {
       const dbInbox = inboxByEmail.get(ix.email.trim().toLowerCase())!
-      const targetMsgSetId = contentIdToMessageSetId.get(ix.contentId)!
-      if (
-        dbInbox.clientId !== matchedClient.id ||
-        dbInbox.groupId !== group.id ||
-        dbInbox.defaultMessageSetId !== targetMsgSetId
-      ) {
+      if (dbInbox.clientId !== matchedClient.id || dbInbox.groupId !== group.id) {
         inboxUpdates.push(
           prisma.inbox.update({
             where: { id: dbInbox.id },
             data: {
               clientId: matchedClient.id,
               groupId: group.id,
-              defaultMessageSetId: targetMsgSetId,
             },
           })
         )
@@ -192,7 +167,7 @@ export async function POST(req: Request) {
       await Promise.all(inboxUpdates.slice(i, i + 25))
     }
 
-    // 7. Create/update RecipientList records (with authorization attestation)
+    // 6. Create/update RecipientList records (with authorization attestation)
     const now = new Date()
     const listNames = parsed.recipientLists.map(l => l.name)
     const existingLists = await prisma.recipientList.findMany({
@@ -232,7 +207,7 @@ export async function POST(req: Request) {
       }
     }
 
-    // 8. Batch-resolve & upsert Recipient records (findMany + createMany + chunked updates)
+    // 7. Batch-resolve & upsert Recipient records (findMany + createMany + chunked updates)
     const desiredByEmail = new Map<string, { email: string; name: string | null; recipientListId: string }>()
     for (const listDef of parsed.recipientLists) {
       const listId = setIdToListId.get(listDef.setId)!
@@ -327,7 +302,7 @@ export async function POST(req: Request) {
       }
     }
 
-    // 9. Create SchedulePlan & chronological ScheduleSlots
+    // 8. Create SchedulePlan & chronological ScheduleSlots
     const plan = await prisma.schedulePlan.create({
       data: {
         name: campaign.planName,
@@ -371,12 +346,12 @@ export async function POST(req: Request) {
       createdSlots.push(createdSlot)
     }
 
-    // 10. Generate per-inbox ScheduledEmail jobs chronologically across slots
+    // 9. Generate per-inbox ScheduledEmail jobs chronologically across slots
     // Build per-inbox ordered unique recipient IDs from mapped recipient sets
     const recipientsBySetId = new Map(parsed.recipientLists.map(l => [l.setId, l.recipients]))
     const inboxQueues = parsed.inboxes.map(ix => {
       const dbInbox = inboxByEmail.get(ix.email.trim().toLowerCase())!
-      const msgSetId = contentIdToMessageSetId.get(ix.contentId)!
+      const msgSetId = dbInbox.defaultMessageSetId!
       const seen = new Set<string>()
       const recipientIds: string[] = []
       for (const sid of ix.recipientSetIds) {
@@ -469,7 +444,6 @@ export async function POST(req: Request) {
         groupId: group.id,
         slotsCreated: createdSlots.length,
         created: jobs.length,
-        messageSetsCreated,
         recipientListsProcessed: parsed.recipientLists.length,
       },
       { status: 201 }
