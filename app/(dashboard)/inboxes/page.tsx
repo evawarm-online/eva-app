@@ -769,7 +769,7 @@ function InboxesContent() {
           <>
             {/* ── LIST VIEW ────────────────────────────────────────────────── */}
             {viewMode === 'list' && (
-              <div className="table-wrapper">
+              <div className="table-wrapper table-fit-screen">
                 <table>
                   <thead>
                     <tr>
