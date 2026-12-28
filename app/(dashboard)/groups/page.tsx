@@ -1,9 +1,10 @@
 'use client'
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useToast } from '@/components/ToastProvider'
+import { extractEmailsFromCsv } from '@/lib/inboxCsvParser'
 
 interface Client { id: string; name: string }
-interface InboxOption { id: string; email: string; clientId: string; connectionStatus: string }
+interface InboxOption { id: string; email: string; clientId: string; groupId?: string | null; connectionStatus: string }
 interface Group {
   id: string; name: string; clientId: string
   client: { name: string }
@@ -11,17 +12,435 @@ interface Group {
   inboxes?: { id: string; email: string; status: string; connectionStatus: string; isDemo: boolean }[]
 }
 
-function CreateGroupModal({ clients, inboxes, onClose, onSave }: { clients: Client[]; inboxes: InboxOption[]; onClose: () => void; onSave: () => void }) {
+function GroupInboxSelector({
+  clientId,
+  clientInboxes,
+  selectedInboxIds,
+  onChangeSelected,
+  onRefreshInboxes,
+}: {
+  clientId: string
+  clientInboxes: InboxOption[]
+  selectedInboxIds: string[]
+  onChangeSelected: React.Dispatch<React.SetStateAction<string[]>>
+  onRefreshInboxes: () => Promise<InboxOption[]>
+}) {
+  const { toast } = useToast()
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const [filterTab, setFilterTab] = useState<'all' | 'selected' | 'unassigned'>('all')
+  const [inboxSearch, setInboxSearch] = useState('')
+  const [dragActive, setDragActive] = useState(false)
+  const [csvFileName, setCsvFileName] = useState('')
+  const [csvMatchedCount, setCsvMatchedCount] = useState(0)
+  const [csvMissingEmails, setCsvMissingEmails] = useState<string[]>([])
+  const [missingProvider, setMissingProvider] = useState<'gmail' | 'demo'>('gmail')
+  const [creatingMissing, setCreatingMissing] = useState(false)
+
+  const selectedSet = useMemo(() => new Set(selectedInboxIds), [selectedInboxIds])
+  const selectedCount = useMemo(
+    () => clientInboxes.filter(i => selectedSet.has(i.id)).length,
+    [clientInboxes, selectedSet]
+  )
+  const unassignedCount = useMemo(
+    () => clientInboxes.filter(i => !i.groupId).length,
+    [clientInboxes]
+  )
+
+  const visibleInboxes = useMemo(() => {
+    let list = clientInboxes
+    if (filterTab === 'selected') {
+      list = list.filter(i => selectedSet.has(i.id))
+    } else if (filterTab === 'unassigned') {
+      list = list.filter(i => !i.groupId)
+    }
+    const q = inboxSearch.trim().toLowerCase()
+    if (q) {
+      list = list.filter(i => i.email.toLowerCase().includes(q))
+    }
+    return list
+  }, [clientInboxes, filterTab, inboxSearch, selectedSet])
+
+  const allVisibleSelected =
+    visibleInboxes.length > 0 && visibleInboxes.every(i => selectedSet.has(i.id))
+
+  const toggleSelectVisible = () => {
+    const visibleIds = visibleInboxes.map(i => i.id)
+    if (allVisibleSelected) {
+      const visibleSet = new Set(visibleIds)
+      onChangeSelected(prev => prev.filter(id => !visibleSet.has(id)))
+    } else {
+      onChangeSelected(prev => Array.from(new Set([...prev, ...visibleIds])))
+    }
+  }
+
+  const handleCsvFile = (file: File | null) => {
+    if (!file) return
+    const reader = new FileReader()
+    reader.onload = evt => {
+      const text = String(evt.target?.result || '')
+      const emails = extractEmailsFromCsv(text)
+      if (emails.length === 0) {
+        toast('No valid email addresses found in CSV', 'error')
+        return
+      }
+      const byEmail = new Map(clientInboxes.map(ix => [ix.email.trim().toLowerCase(), ix.id]))
+      const matchedIds: string[] = []
+      const missing: string[] = []
+      for (const email of emails) {
+        const foundId = byEmail.get(email)
+        if (foundId) {
+          matchedIds.push(foundId)
+        } else {
+          missing.push(email)
+        }
+      }
+
+      if (matchedIds.length > 0) {
+        onChangeSelected(prev => Array.from(new Set([...prev, ...matchedIds])))
+      }
+      setCsvFileName(file.name)
+      setCsvMatchedCount(matchedIds.length)
+      setCsvMissingEmails(missing)
+      toast(
+        missing.length > 0
+          ? `Matched ${matchedIds.length} inbox(es); ${missing.length} not yet in Inboxes`
+          : `Matched & selected ${matchedIds.length} inbox(es)`,
+        matchedIds.length > 0 ? 'success' : 'info'
+      )
+    }
+    reader.readAsText(file)
+  }
+
+  const handleCreateMissing = async () => {
+    if (!clientId || csvMissingEmails.length === 0) return
+    setCreatingMissing(true)
+    try {
+      const res = await fetch('/api/inboxes/bulk', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          inboxes: csvMissingEmails.map(email => ({
+            email,
+            clientId,
+            provider: missingProvider,
+            isDemo: missingProvider === 'demo',
+          })),
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        toast(data.error || 'Failed to add missing inboxes', 'error')
+        return
+      }
+      const updatedList = await onRefreshInboxes()
+      const missingSet = new Set(csvMissingEmails)
+      const newlyMatchedIds = updatedList
+        .filter(ix => ix.clientId === clientId && missingSet.has(ix.email.trim().toLowerCase()))
+        .map(ix => ix.id)
+      if (newlyMatchedIds.length > 0) {
+        onChangeSelected(prev => Array.from(new Set([...prev, ...newlyMatchedIds])))
+      }
+      setCsvMatchedCount(prev => prev + newlyMatchedIds.length)
+      setCsvMissingEmails([])
+      toast(`Added ${data.created} inbox(es) and selected them`, 'success')
+    } catch {
+      toast('Network error while adding missing inboxes', 'error')
+    } finally {
+      setCreatingMissing(false)
+    }
+  }
+
+  const clearCsvState = () => {
+    setCsvFileName('')
+    setCsvMatchedCount(0)
+    setCsvMissingEmails([])
+    if (fileInputRef.current) fileInputRef.current.value = ''
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      {/* Upload Inbox CSV box */}
+      <div
+        style={{
+          background: 'var(--bg-secondary)',
+          border: '1px solid var(--border)',
+          borderRadius: 10,
+          padding: 14,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 10 }}>
+          <div>
+            <div style={{ fontSize: 13.5, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span>📄</span>
+              <span>Upload Inbox CSV</span>
+            </div>
+            <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 2 }}>
+              Auto-assign matching inboxes from a CSV file and detect emails not yet in Inboxes
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => fileInputRef.current?.click()}
+          >
+            Choose CSV File
+          </button>
+        </div>
+
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".csv,text/csv"
+          style={{ display: 'none' }}
+          onChange={e => handleCsvFile(e.target.files?.[0] || null)}
+        />
+
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => fileInputRef.current?.click()}
+          onKeyDown={e => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault()
+              fileInputRef.current?.click()
+            }
+          }}
+          onDragOver={e => { e.preventDefault(); setDragActive(true) }}
+          onDragLeave={() => setDragActive(false)}
+          onDrop={e => {
+            e.preventDefault()
+            setDragActive(false)
+            const dropped = e.dataTransfer.files?.[0] || null
+            if (dropped) handleCsvFile(dropped)
+          }}
+          style={{
+            border: `1.5px dashed ${dragActive ? 'var(--accent)' : 'var(--border)'}`,
+            borderRadius: 8,
+            padding: '12px 14px',
+            textAlign: 'center',
+            fontSize: 12,
+            color: 'var(--text-secondary)',
+            cursor: 'pointer',
+            background: dragActive ? 'var(--accent-light)' : 'var(--bg-card)',
+            transition: 'border-color 0.15s, background 0.15s',
+          }}
+        >
+          {csvFileName ? (
+            <span style={{ color: 'var(--text-primary)', fontWeight: 500 }}>
+              Uploaded: <strong>{csvFileName}</strong> · Click or drop another CSV to add more
+            </span>
+          ) : (
+            <span>
+              Drop a <strong>.csv</strong> file here or click to browse · accepts <code style={{ fontSize: 11 }}>email</code> column or one email per line
+            </span>
+          )}
+        </div>
+
+        {csvFileName && (
+          <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                <span className="badge badge-success" style={{ fontSize: 11 }}>
+                  {csvMatchedCount} matched &amp; selected
+                </span>
+                {csvMissingEmails.length > 0 && (
+                  <span className="badge badge-warning" style={{ fontSize: 11 }}>
+                    {csvMissingEmails.length} not in Inboxes
+                  </span>
+                )}
+              </div>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={clearCsvState} style={{ fontSize: 11 }}>
+                Clear CSV
+              </button>
+            </div>
+
+            {csvMissingEmails.length > 0 && (
+              <div
+                style={{
+                  background: 'var(--warning-light)',
+                  border: '1px solid rgba(245, 158, 11, 0.3)',
+                  borderRadius: 8,
+                  padding: '8px 10px',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
+                  <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--warning)' }}>
+                    Emails not yet in Inboxes for this client ({csvMissingEmails.length}):
+                  </span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <select
+                      className="form-select"
+                      value={missingProvider}
+                      onChange={e => setMissingProvider(e.target.value === 'demo' ? 'demo' : 'gmail')}
+                      style={{ width: 'auto', fontSize: 11, padding: '3px 24px 3px 8px' }}
+                    >
+                      <option value="gmail">Gmail</option>
+                      <option value="demo">Demo</option>
+                    </select>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={creatingMissing}
+                      onClick={handleCreateMissing}
+                      style={{ fontSize: 11 }}
+                    >
+                      {creatingMissing ? 'Adding...' : `+ Add & Select (${csvMissingEmails.length})`}
+                    </button>
+                  </div>
+                </div>
+                <div style={{ maxHeight: 72, overflowY: 'auto', display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                  {csvMissingEmails.map(em => (
+                    <code
+                      key={em}
+                      style={{
+                        fontSize: 11,
+                        padding: '1px 6px',
+                        borderRadius: 4,
+                        background: 'var(--bg-card)',
+                        border: '1px solid var(--border)',
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      {em}
+                    </code>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Assigned Inboxes header + filter tabs + checklist */}
+      <div className="form-group" style={{ marginBottom: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+          <label className="form-label" style={{ marginBottom: 0 }}>
+            Assigned Inboxes ({selectedCount} / {clientInboxes.length})
+          </label>
+          {visibleInboxes.length > 0 && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={toggleSelectVisible}
+            >
+              {allVisibleSelected ? 'Deselect Visible' : 'Select Visible'}
+            </button>
+          )}
+        </div>
+
+        {/* Filter tabs: All / Selected / Unassigned */}
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
+          {([
+            { key: 'all', label: `All (${clientInboxes.length})` },
+            { key: 'selected', label: `Selected (${selectedCount})` },
+            { key: 'unassigned', label: `Unassigned (${unassignedCount})` },
+          ] as const).map(tab => {
+            const active = filterTab === tab.key
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setFilterTab(tab.key)}
+                style={{
+                  fontSize: 12,
+                  fontWeight: 600,
+                  padding: '4px 12px',
+                  borderRadius: 999,
+                  cursor: 'pointer',
+                  border: active ? '1px solid var(--accent)' : '1px solid var(--border)',
+                  background: active ? 'var(--accent)' : 'var(--bg-secondary)',
+                  color: active ? '#fff' : 'var(--text-secondary)',
+                }}
+              >
+                {tab.label}
+              </button>
+            )
+          })}
+        </div>
+
+        {clientInboxes.length === 0 ? (
+          <div className="info-box">No inboxes found for this client. Add inboxes or upload a CSV above.</div>
+        ) : (
+          <div style={{ maxHeight: 240, overflowY: 'auto', border: '1px solid var(--border)', borderRadius: 8 }}>
+            <div style={{ padding: '8px 10px', borderBottom: '1px solid var(--border)', position: 'sticky', top: 0, background: 'var(--bg-card)', zIndex: 1 }}>
+              <input
+                className="form-input"
+                style={{ marginBottom: 0, fontSize: 12, padding: '6px 10px' }}
+                placeholder="Search inboxes..."
+                value={inboxSearch}
+                onChange={e => setInboxSearch(e.target.value)}
+              />
+            </div>
+            {visibleInboxes.length === 0 ? (
+              <div style={{ padding: '14px 16px', fontSize: 12, color: 'var(--text-muted)', textAlign: 'center' }}>
+                No inboxes match this filter.
+              </div>
+            ) : (
+              visibleInboxes.map(ix => {
+                const checked = selectedSet.has(ix.id)
+                const isConn = ix.connectionStatus === 'connected' || ix.connectionStatus === 'demo_connected'
+                return (
+                  <label
+                    key={ix.id}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 10,
+                      padding: '9px 12px',
+                      borderBottom: '1px solid var(--border)',
+                      cursor: 'pointer',
+                      background: checked ? 'rgba(99,102,241,0.06)' : 'transparent',
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() =>
+                        onChangeSelected(prev =>
+                          prev.includes(ix.id) ? prev.filter(x => x !== ix.id) : [...prev, ix.id]
+                        )
+                      }
+                    />
+                    <span style={{ flex: 1, fontSize: 13, fontFamily: 'monospace' }}>{ix.email}</span>
+                    <span
+                      className={`badge badge-sm ${isConn ? 'badge-success' : 'badge-muted'}`}
+                      style={{ fontSize: 10 }}
+                    >
+                      {ix.connectionStatus === 'demo_connected' ? 'demo' : ix.connectionStatus}
+                    </span>
+                  </label>
+                )
+              })
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function CreateGroupModal({
+  clients,
+  inboxes,
+  onClose,
+  onSave,
+  onRefreshInboxes,
+}: {
+  clients: Client[]
+  inboxes: InboxOption[]
+  onClose: () => void
+  onSave: () => void
+  onRefreshInboxes: () => Promise<InboxOption[]>
+}) {
   const { toast } = useToast()
   const [form, setForm] = useState({ name: '', clientId: '' })
   const [saving, setSaving] = useState(false)
   const [selectedInboxIds, setSelectedInboxIds] = useState<string[]>([])
-  const [inboxSearch, setInboxSearch] = useState('')
 
-  const clientInboxes = inboxes.filter(i => i.clientId === form.clientId)
-  const filteredClientInboxes = inboxSearch
-    ? clientInboxes.filter(i => i.email.toLowerCase().includes(inboxSearch.toLowerCase()))
-    : clientInboxes
+  const clientInboxes = useMemo(
+    () => inboxes.filter(i => i.clientId === form.clientId),
+    [inboxes, form.clientId]
+  )
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -31,20 +450,9 @@ function CreateGroupModal({ clients, inboxes, onClose, onSave }: { clients: Clie
       const res = await fetch('/api/groups', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(form),
+        body: JSON.stringify({ ...form, inboxIds: selectedInboxIds }),
       })
       if (!res.ok) { const err = await res.json(); toast(err.error || 'Failed to create group', 'error'); return }
-      const group = await res.json()
-      // Assign selected inboxes to this group
-      if (selectedInboxIds.length > 0) {
-        await Promise.all(selectedInboxIds.map(inboxId =>
-          fetch(`/api/inboxes/${inboxId}`, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ groupId: group.id }),
-          })
-        ))
-      }
       toast(`Group created${selectedInboxIds.length > 0 ? ` with ${selectedInboxIds.length} inbox${selectedInboxIds.length !== 1 ? 'es' : ''}` : ''}`, 'success')
       onSave()
       onClose()
@@ -54,84 +462,49 @@ function CreateGroupModal({ clients, inboxes, onClose, onSave }: { clients: Clie
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal" onClick={e => e.stopPropagation()}>
+      <div className="modal modal-lg" onClick={e => e.stopPropagation()}>
         <div className="modal-header">
           <h2 className="modal-title">Create Group</h2>
           <button className="btn btn-ghost" onClick={onClose}>✕</button>
         </div>
         <form onSubmit={handleSubmit}>
-          <div className="modal-body">
-            <div className="form-group">
-              <label className="form-label">Client *</label>
-              <select className="form-select" required value={form.clientId}
-                onChange={e => { setForm({ ...form, clientId: e.target.value }); setSelectedInboxIds([]); setInboxSearch('') }}>
-                <option value="">Select client...</option>
-                {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </select>
-            </div>
-            <div className="form-group">
-              <label className="form-label">Group Name *</label>
-              <input
-                className="form-input"
-                required
-                value={form.name}
-                onChange={e => setForm({ ...form, name: e.target.value })}
-                placeholder="e.g. Batch A, Wave 1, Group B..."
-              />
-            </div>
-            {form.clientId && (
-              <div className="form-group">
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-                  <label className="form-label" style={{ marginBottom: 0 }}>Assign Inboxes (optional)</label>
-                  {clientInboxes.length > 0 && (
-                    <button type="button" className="btn btn-ghost btn-sm" onClick={() =>
-                      setSelectedInboxIds(selectedInboxIds.length === filteredClientInboxes.length ? [] : filteredClientInboxes.map(i => i.id))}>
-                      {selectedInboxIds.length === filteredClientInboxes.length ? 'Deselect All' : 'Select All'}
-                    </button>
-                  )}
-                </div>
-                {clientInboxes.length === 0 ? (
-                  <div className="info-box">No inboxes found for this client. Add inboxes first.</div>
-                ) : (
-                  <div style={{ maxHeight: 220, overflowY: 'auto', border: '1px solid var(--border)', borderRadius: 8 }}>
-                    <div style={{ padding: '8px 10px', borderBottom: '1px solid var(--border)', position: 'sticky', top: 0, background: 'var(--bg-card, #fff)', zIndex: 1 }}>
-                      <input
-                        className="form-input"
-                        style={{ marginBottom: 0, fontSize: 12, padding: '5px 10px' }}
-                        placeholder="Search inboxes..."
-                        value={inboxSearch}
-                        onChange={e => setInboxSearch(e.target.value)}
-                      />
-                    </div>
-                    {filteredClientInboxes.length === 0 ? (
-                      <div style={{ padding: '12px 16px', fontSize: 12, color: 'var(--text-muted)' }}>No inboxes match your search.</div>
-                    ) : filteredClientInboxes.map(ix => (
-                      <label key={ix.id} style={{
-                        display: 'flex', alignItems: 'center', gap: 10, padding: '9px 12px',
-                        borderBottom: '1px solid var(--border)', cursor: 'pointer',
-                        background: selectedInboxIds.includes(ix.id) ? 'rgba(99,102,241,0.05)' : 'transparent',
-                      }}>
-                        <input type="checkbox" checked={selectedInboxIds.includes(ix.id)}
-                          onChange={() => setSelectedInboxIds(prev =>
-                            prev.includes(ix.id) ? prev.filter(x => x !== ix.id) : [...prev, ix.id]
-                          )} />
-                        <span style={{ flex: 1, fontSize: 13, fontFamily: 'monospace' }}>{ix.email}</span>
-                        <span className={`badge badge-sm ${['connected','demo_connected'].includes(ix.connectionStatus) ? 'badge-success' : 'badge-muted'}`} style={{ fontSize: 10 }}>
-                          {ix.connectionStatus === 'demo_connected' ? 'Demo' : ix.connectionStatus}
-                        </span>
-                      </label>
-                    ))}
-                  </div>
-                )}
-                {selectedInboxIds.length > 0 && (
-                  <p className="text-muted" style={{ fontSize: 11, marginTop: 4 }}>{selectedInboxIds.length} inbox{selectedInboxIds.length !== 1 ? 'es' : ''} will be assigned to this group</p>
-                )}
+          <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Client *</label>
+                <select className="form-select" required value={form.clientId}
+                  onChange={e => { setForm({ ...form, clientId: e.target.value }); setSelectedInboxIds([]) }}>
+                  <option value="">Select client...</option>
+                  {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
               </div>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Group Name *</label>
+                <input
+                  className="form-input"
+                  required
+                  value={form.name}
+                  onChange={e => setForm({ ...form, name: e.target.value })}
+                  placeholder="e.g. Batch A, Wave 1, Group B..."
+                />
+              </div>
+            </div>
+
+            {form.clientId && (
+              <GroupInboxSelector
+                clientId={form.clientId}
+                clientInboxes={clientInboxes}
+                selectedInboxIds={selectedInboxIds}
+                onChangeSelected={setSelectedInboxIds}
+                onRefreshInboxes={onRefreshInboxes}
+              />
             )}
           </div>
           <div className="modal-footer">
             <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
-            <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Creating...' : 'Create Group'}</button>
+            <button type="submit" className="btn btn-primary" disabled={saving}>
+              {saving ? 'Creating...' : selectedInboxIds.length > 0 ? `Create Group (${selectedInboxIds.length})` : 'Create Group'}
+            </button>
           </div>
         </form>
       </div>
@@ -140,42 +513,42 @@ function CreateGroupModal({ clients, inboxes, onClose, onSave }: { clients: Clie
 }
 
 // ── Edit Group Modal ────────────────────────────────────────────────────────────
-function EditGroupModal({ group, inboxes, onClose, onSave }: { group: Group; inboxes: InboxOption[]; onClose: () => void; onSave: () => void }) {
+function EditGroupModal({
+  group,
+  inboxes,
+  onClose,
+  onSave,
+  onRefreshInboxes,
+}: {
+  group: Group
+  inboxes: InboxOption[]
+  onClose: () => void
+  onSave: () => void
+  onRefreshInboxes: () => Promise<InboxOption[]>
+}) {
   const { toast } = useToast()
   const [name, setName] = useState(group.name)
   const [saving, setSaving] = useState(false)
-  const [inboxSearch, setInboxSearch] = useState('')
   const [selectedInboxIds, setSelectedInboxIds] = useState<string[]>(
     inboxes.filter(i => i.clientId === group.clientId && (group.inboxes || []).some(gi => gi.id === i.id)).map(i => i.id)
   )
 
-  const clientInboxes = inboxes.filter(i => i.clientId === group.clientId)
-  const filteredClientInboxes = inboxSearch
-    ? clientInboxes.filter(i => i.email.toLowerCase().includes(inboxSearch.toLowerCase()))
-    : clientInboxes
+  const clientInboxes = useMemo(
+    () => inboxes.filter(i => i.clientId === group.clientId),
+    [inboxes, group.clientId]
+  )
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!name.trim()) { toast('Group name is required', 'error'); return }
     setSaving(true)
     try {
-      // 1. Update group name
       const res = await fetch(`/api/groups/${group.id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: name.trim() }),
+        body: JSON.stringify({ name: name.trim(), inboxIds: selectedInboxIds }),
       })
       if (!res.ok) { const err = await res.json(); toast(err.error || 'Save failed', 'error'); return }
-
-      // 2. Remove inboxes that were deselected (set groupId = null)
-      const prevIds = (group.inboxes || []).map(i => i.id)
-      const toRemove = prevIds.filter(id => !selectedInboxIds.includes(id))
-      const toAdd = selectedInboxIds.filter(id => !prevIds.includes(id))
-
-      await Promise.all([
-        ...toRemove.map(id => fetch(`/api/inboxes/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ groupId: null }) })),
-        ...toAdd.map(id => fetch(`/api/inboxes/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ groupId: group.id }) })),
-      ])
 
       toast('Group updated', 'success')
       onSave()
@@ -186,67 +559,37 @@ function EditGroupModal({ group, inboxes, onClose, onSave }: { group: Group; inb
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal" onClick={e => e.stopPropagation()}>
+      <div className="modal modal-lg" onClick={e => e.stopPropagation()}>
         <div className="modal-header">
           <h2 className="modal-title">✏️ Edit Group</h2>
           <button className="btn btn-ghost" onClick={onClose}>✕</button>
         </div>
         <form onSubmit={handleSubmit}>
-          <div className="modal-body">
-            <div className="form-group">
-              <label className="form-label">Client</label>
-              <div className="form-input" style={{ background: 'var(--surface)', color: 'var(--text-muted)', cursor: 'not-allowed' }}>{group.client.name}</div>
-            </div>
-            <div className="form-group">
-              <label className="form-label">Group Name *</label>
-              <input className="form-input" required value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Batch A, Wave 1..." />
-            </div>
-            <div className="form-group">
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-                <label className="form-label" style={{ marginBottom: 0 }}>Assigned Inboxes</label>
-                {clientInboxes.length > 0 && (
-                  <button type="button" className="btn btn-ghost btn-sm"
-                    onClick={() => setSelectedInboxIds(selectedInboxIds.length === filteredClientInboxes.length ? [] : filteredClientInboxes.map(i => i.id))}>
-                    {selectedInboxIds.length === filteredClientInboxes.length ? 'Deselect All' : 'Select All'}
-                  </button>
-                )}
+          <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Client</label>
+                <div className="form-input" style={{ background: 'var(--bg-secondary)', color: 'var(--text-muted)', cursor: 'not-allowed' }}>{group.client.name}</div>
               </div>
-              {clientInboxes.length === 0 ? (
-                <div className="info-box">No inboxes found for this client.</div>
-              ) : (
-                <div style={{ maxHeight: 240, overflowY: 'auto', border: '1px solid var(--border)', borderRadius: 8 }}>
-                  <div style={{ padding: '8px 10px', borderBottom: '1px solid var(--border)', position: 'sticky', top: 0, background: 'var(--bg-card, #fff)', zIndex: 1 }}>
-                    <input className="form-input" style={{ marginBottom: 0, fontSize: 12, padding: '5px 10px' }}
-                      placeholder="Search inboxes..." value={inboxSearch} onChange={e => setInboxSearch(e.target.value)} />
-                  </div>
-                  {filteredClientInboxes.length === 0 ? (
-                    <div style={{ padding: '12px 16px', fontSize: 12, color: 'var(--text-muted)' }}>No inboxes match.</div>
-                  ) : filteredClientInboxes.map(ix => (
-                    <label key={ix.id} style={{
-                      display: 'flex', alignItems: 'center', gap: 10, padding: '9px 12px',
-                      borderBottom: '1px solid var(--border)', cursor: 'pointer',
-                      background: selectedInboxIds.includes(ix.id) ? 'rgba(99,102,241,0.05)' : 'transparent',
-                    }}>
-                      <input type="checkbox" checked={selectedInboxIds.includes(ix.id)}
-                        onChange={() => setSelectedInboxIds(prev =>
-                          prev.includes(ix.id) ? prev.filter(x => x !== ix.id) : [...prev, ix.id]
-                        )} />
-                      <span style={{ flex: 1, fontSize: 13, fontFamily: 'monospace' }}>{ix.email}</span>
-                      <span className={`badge badge-sm ${['connected','demo_connected'].includes(ix.connectionStatus) ? 'badge-success' : 'badge-muted'}`} style={{ fontSize: 10 }}>
-                        {ix.connectionStatus === 'demo_connected' ? 'Demo' : ix.connectionStatus}
-                      </span>
-                    </label>
-                  ))}
-                </div>
-              )}
-              {selectedInboxIds.length > 0 && (
-                <p className="text-muted" style={{ fontSize: 11, marginTop: 4 }}>{selectedInboxIds.length} inbox{selectedInboxIds.length !== 1 ? 'es' : ''} assigned</p>
-              )}
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Group Name *</label>
+                <input className="form-input" required value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Batch A, Wave 1..." />
+              </div>
             </div>
+
+            <GroupInboxSelector
+              clientId={group.clientId}
+              clientInboxes={clientInboxes}
+              selectedInboxIds={selectedInboxIds}
+              onChangeSelected={setSelectedInboxIds}
+              onRefreshInboxes={onRefreshInboxes}
+            />
           </div>
           <div className="modal-footer">
             <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
-            <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving...' : 'Save Changes'}</button>
+            <button type="submit" className="btn btn-primary" disabled={saving}>
+              {saving ? 'Saving...' : `Save Changes (${selectedInboxIds.length})`}
+            </button>
           </div>
         </form>
       </div>
@@ -427,6 +770,13 @@ export default function GroupsPage() {
     setClients(Array.isArray(cl) ? cl : [])
     setInboxes(Array.isArray(ix) ? ix : [])
     setLoading(false)
+  }, [])
+
+  const refreshInboxes = useCallback(async (): Promise<InboxOption[]> => {
+    const ix = await fetch('/api/inboxes').then(r => r.json())
+    const list = Array.isArray(ix) ? ix : []
+    setInboxes(list)
+    return list
   }, [])
 
   useEffect(() => { fetchAll() }, [fetchAll])
@@ -666,10 +1016,10 @@ export default function GroupsPage() {
       </div>
 
       {showModal && (
-        <CreateGroupModal clients={clients} inboxes={inboxes} onClose={() => setShowModal(false)} onSave={fetchAll} />
+        <CreateGroupModal clients={clients} inboxes={inboxes} onClose={() => setShowModal(false)} onSave={fetchAll} onRefreshInboxes={refreshInboxes} />
       )}
       {editGroupData && (
-        <EditGroupModal group={editGroupData} inboxes={inboxes} onClose={() => setEditGroupData(null)} onSave={fetchAll} />
+        <EditGroupModal group={editGroupData} inboxes={inboxes} onClose={() => setEditGroupData(null)} onSave={fetchAll} onRefreshInboxes={refreshInboxes} />
       )}
     </>
   )

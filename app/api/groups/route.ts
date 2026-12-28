@@ -26,10 +26,16 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   try {
     const body = await req.json()
-    const { name, clientId } = body
+    const { name, clientId, inboxIds } = body as { name?: string; clientId?: string; inboxIds?: string[] }
     if (!name || !clientId) return NextResponse.json({ error: 'name and clientId are required' }, { status: 400 })
-    const group = await prisma.group.create({ data: { name, clientId } })
-    await prisma.activityLog.create({ data: { message: `Group created: ${name}`, level: 'info' } })
+    const group = await prisma.group.create({ data: { name: name.trim(), clientId } })
+    if (Array.isArray(inboxIds) && inboxIds.length > 0) {
+      await prisma.inbox.updateMany({
+        where: { id: { in: inboxIds }, clientId },
+        data: { groupId: group.id },
+      })
+    }
+    await prisma.activityLog.create({ data: { message: `Group created: ${name.trim()}`, level: 'info' } })
     return NextResponse.json(group, { status: 201 })
   } catch (e) {
     return NextResponse.json({ error: String(e) }, { status: 500 })
