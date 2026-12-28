@@ -1146,7 +1146,9 @@ export default function SchedulePage() {
         const msgSet = dr.messageSetId && dr.messageSetId !== '__inbox__' ? messageSets.find(m => m.id === dr.messageSetId) : null
         const contentSummary = msgSet ? msgSet.name : 'Per-Inbox Assigned'
         return (
-          <div style={{ marginTop: 24, border: '2px solid rgba(99,102,241,0.25)', borderRadius: 16, background: '#fff', boxShadow: '0 4px 24px rgba(0,0,0,0.08)' }}>
+          <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 1100, display: 'flex', justifyContent: 'center', alignItems: 'flex-start', padding: 20, overflowY: 'auto', backdropFilter: 'blur(2px)' }}
+            onClick={() => setDetailRowId(null)}>
+          <div onClick={e => e.stopPropagation()} style={{ width: '100%', maxWidth: 1100, margin: 'auto 0', border: '2px solid rgba(99,102,241,0.25)', borderRadius: 16, background: '#fff', boxShadow: '0 4px 24px rgba(0,0,0,0.08)' }}>
             {/* Header */}
             <div style={{ padding: '20px 28px', background: 'linear-gradient(135deg,rgba(99,102,241,0.08) 0%,rgba(79,70,229,0.04) 100%)', borderBottom: '1px solid rgba(99,102,241,0.15)', display: 'flex', alignItems: 'center', gap: 16 }}>
               <button onClick={() => setDetailRowId(null)} style={{ background: 'rgba(99,102,241,0.1)', border: '1px solid rgba(99,102,241,0.25)', borderRadius: 8, padding: '6px 14px', fontSize: 13, fontWeight: 600, cursor: 'pointer', color: '#4338ca', flexShrink: 0 }}>
@@ -1288,9 +1290,9 @@ export default function SchedulePage() {
                             slotEnd.setMinutes(slotEnd.getMinutes() + s.emailCount * (s.intervalMinutes || 1))
                             return (
                               <tr key={s._localId} style={{ borderTop: '1px solid #e5e7eb', background: i % 2 === 0 ? '#fff' : '#f9fafb' }}>
-                                <td style={{ padding: '7px 10px' }}>{s.scheduledDate}</td>
-                                <td style={{ padding: '7px 10px' }}>{s.startTime}</td>
-                                <td style={{ padding: '7px 10px', fontWeight: 600 }}>{s.emailCount}</td>
+                                <td style={{ padding: '7px 10px', color: '#1a1a2e' }}>{s.scheduledDate}</td>
+                                <td style={{ padding: '7px 10px', color: '#1a1a2e' }}>{s.startTime}</td>
+                                <td style={{ padding: '7px 10px', fontWeight: 600, color: '#1a1a2e' }}>{s.emailCount}</td>
                                 <td style={{ padding: '7px 10px', fontWeight: 700, color: '#6366f1' }}>{s.emailCount * inboxCount}</td>
                                 <td style={{ padding: '7px 10px', color: '#6b7280' }}>{s.intervalMinutes}min</td>
                                 <td style={{ padding: '7px 10px', color: '#374151' }}>{slotEnd.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</td>
@@ -1310,6 +1312,7 @@ export default function SchedulePage() {
                 )}
               </div>
             </div>
+          </div>
           </div>
         )
       })()}
