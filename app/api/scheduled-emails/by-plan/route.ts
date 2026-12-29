@@ -1,15 +1,13 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getPlanRecipientLists, getPlanStats } from '@/lib/planStats'
-import { syncCompletedSchedulePlans } from '@/lib/schedulePlanSync'
 
 // GET /api/scheduled-emails/by-plan
 // Returns all SchedulePlans with per-status email counts, inboxCount, and recipientLists.
 // ?idsOnly=true returns just [{ id }].
+// Finished plans are archived by the cron run (lib/sendQueue.ts), not here: this is polled.
 export async function GET(req: Request) {
   try {
-    await syncCompletedSchedulePlans(prisma)
-
     const { searchParams } = new URL(req.url)
     const clientId = searchParams.get('clientId') || undefined
 

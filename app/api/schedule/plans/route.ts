@@ -1,10 +1,9 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { syncCompletedSchedulePlans } from '@/lib/schedulePlanSync'
 
+// Finished plans are archived by the cron run (lib/sendQueue.ts), not here: this is polled.
 export async function GET() {
   try {
-    await syncCompletedSchedulePlans(prisma)
     const plans = await prisma.schedulePlan.findMany({
       where: { archived: false },
       orderBy: { createdAt: 'desc' },
