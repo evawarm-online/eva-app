@@ -6,6 +6,7 @@ import AddMultipleDatesModal from '@/components/schedule/AddMultipleDatesModal'
 import CsvUploadCard from '@/components/CsvUploadCard'
 import ScheduleConflictWarning from '@/components/schedule/ScheduleConflictWarning'
 import type { SlotConfig } from '@/lib/scheduleEngine'
+import { getJson, usePolling } from '@/lib/usePolling'
 
 // ── Types ───────────────────────────────────────────────────────────────────
 interface Client { id: string; name: string }
@@ -389,7 +390,7 @@ export default function SchedulePage() {
   const [messageSets,    setMessageSets]    = useState<MessageSet[]>([])
   const [recipientLists, setRecipientLists] = useState<RecipientList[]>([])
   const [livePlans,      setLivePlans]      = useState<LivePlan[]>([])
-  const [liveLoading,    setLiveLoading]    = useState(false)
+  const [liveLoading,    setLiveLoading]    = useState(true)
 
   // Rows
   const [campaigns, setCampaigns] = useState<CampaignRow[]>(() => {
@@ -447,17 +448,15 @@ export default function SchedulePage() {
   useEffect(() => { fetchData() }, [fetchData])
 
   const fetchLivePlans = useCallback(async () => {
-    setLiveLoading(true)
+    // null = that request failed; keep what is already on screen
     const [activeData, archivedData] = await Promise.all([
-      fetch('/api/schedule/plans').then(r => r.json()).catch(() => []),
-      fetch('/api/scheduled-emails/by-plan?archived=true').then(r => r.json()).catch(() => []),
+      getJson<LivePlan[]>('/api/schedule/plans').catch(() => null),
+      getJson<{ id: string }[]>('/api/scheduled-emails/by-plan?archived=true&idsOnly=true').catch(() => null),
     ])
-    setLivePlans(Array.isArray(activeData) ? activeData : [])
+    if (activeData) setLivePlans(activeData)
 
     // Auto-remove completed/archived campaigns from Schedule Builder localStorage rows
-    const archivedIds = new Set(
-      (Array.isArray(archivedData) ? archivedData : []).map((p: { id: string }) => p.id)
-    )
+    const archivedIds = new Set((archivedData ?? []).map(p => p.id))
     if (archivedIds.size > 0) {
       setCampaigns(prev => {
         const next = prev.filter(r => !(r.rowStatus === 'scheduled' && r.planId && archivedIds.has(r.planId)))
@@ -467,11 +466,7 @@ export default function SchedulePage() {
     }
     setLiveLoading(false)
   }, [])
-  useEffect(() => {
-    fetchLivePlans()
-    const iv = setInterval(fetchLivePlans, 15000)
-    return () => clearInterval(iv)
-  }, [fetchLivePlans])
+  usePolling(fetchLivePlans, 30000)
 
   // Persist campaigns to localStorage on every change
   useEffect(() => {

@@ -1,5 +1,6 @@
 'use client'
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
+import { getJson, usePolling } from '@/lib/usePolling'
 
 interface ActivityLog {
   id: string
@@ -56,34 +57,30 @@ export default function ActivityLogPage() {
   const [page, setPage] = useState(1)
   const limit = 50
 
+  const latestFetch = useRef(0)
   const fetchLogs = useCallback(async () => {
-    setLoading(true)
+    const current = ++latestFetch.current
     try {
       const params = new URLSearchParams({
         category: activeTab,
         page: String(page),
         limit: String(limit),
       })
-      const res = await fetch(`/api/activity-log?${params}`)
-      const data = await res.json()
-      setLogs(Array.isArray(data.logs) ? data.logs : [])
-      setTotal(data.total || 0)
-    } catch {
-      setLogs([])
+      const data = await getJson<{ logs: ActivityLog[]; total: number }>(`/api/activity-log?${params}`)
+      if (current !== latestFetch.current) return
+      setLogs(data.logs)
+      setTotal(data.total)
     } finally {
-      setLoading(false)
+      if (current === latestFetch.current) setLoading(false)
     }
   }, [activeTab, page])
 
   useEffect(() => {
     setPage(1)
+    setLoading(true)
   }, [activeTab])
 
-  useEffect(() => {
-    fetchLogs()
-    const interval = setInterval(fetchLogs, 15000)
-    return () => clearInterval(interval)
-  }, [fetchLogs])
+  usePolling(fetchLogs, 30000)
 
   const totalPages = Math.ceil(total / limit)
 
@@ -174,7 +171,7 @@ export default function ActivityLogPage() {
 
         {/* Auto-refresh note */}
         <div className="text-muted text-sm" style={{ textAlign: 'center', marginTop: 12 }}>
-          Auto-refreshes every 15s
+          Auto-refreshes every 30s
           <button className="btn btn-ghost btn-sm" style={{ marginLeft: 8 }} onClick={fetchLogs}>🔄 Refresh now</button>
         </div>
       </div>

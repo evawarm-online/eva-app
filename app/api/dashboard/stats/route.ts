@@ -16,6 +16,8 @@ export async function GET() {
       sentToday,
       failed,
       clients,
+      statusGroups,
+      errorGroups,
       appSettings,
     ] = await Promise.all([
       prisma.client.count({ where: { status: 'active' } }),
@@ -31,33 +33,34 @@ export async function GET() {
         select: {
           id: true,
           name: true,
-          scheduledEmails: {
-            select: {
-              status: true,
-              errorMessage: true,
-            },
-          },
         },
+      }),
+      prisma.scheduledEmail.groupBy({ by: ['clientId', 'status'], _count: { _all: true } }),
+      prisma.scheduledEmail.groupBy({
+        by: ['clientId', 'errorMessage'],
+        where: { status: 'Failed', errorMessage: { not: null } },
+        _count: { _all: true },
       }),
       prisma.appSettings.findUnique({ where: { id: 'singleton' }, select: { lastCronAt: true, schedulerActive: true } }),
     ])
 
     // Build per-client success/fail breakdown
     const clientStats = clients.map(c => {
-      const sent = c.scheduledEmails.filter(e => e.status === 'Sent').length
-      const failed = c.scheduledEmails.filter(e => e.status === 'Failed').length
-      const scheduled = c.scheduledEmails.filter(e => e.status === 'Scheduled').length
-      const total = c.scheduledEmails.length
+      const byStatus = statusGroups.filter(g => g.clientId === c.id)
+      const countOf = (status: string) => byStatus.find(g => g.status === status)?._count._all ?? 0
+      const sent = countOf('Sent')
+      const failed = countOf('Failed')
+      const scheduled = countOf('Scheduled')
+      const total = byStatus.reduce((sum, g) => sum + g._count._all, 0)
       const successRate = total > 0 ? Math.round((sent / total) * 100) : 0
 
       // Collect unique error reasons
       const errors: Record<string, number> = {}
-      c.scheduledEmails
-        .filter(e => e.status === 'Failed' && e.errorMessage)
-        .forEach(e => {
-          const key = (e.errorMessage || 'Unknown error').slice(0, 80)
-          errors[key] = (errors[key] || 0) + 1
-        })
+      for (const g of errorGroups) {
+        if (g.clientId !== c.id || !g.errorMessage) continue
+        const key = g.errorMessage.slice(0, 80)
+        errors[key] = (errors[key] || 0) + g._count._all
+      }
       const topErrors = Object.entries(errors)
         .sort((a, b) => b[1] - a[1])
         .slice(0, 3)

@@ -48,7 +48,11 @@ export async function GET(req: Request) {
       prisma.scheduledEmail.count({ where }),
       prisma.scheduledEmail.findMany({
         where,
-        include: {
+        // No generatedBody: it is large, and the detail view loads it by id
+        select: {
+          id: true, clientId: true, groupId: true, inboxId: true, recipientId: true, messageSetId: true,
+          scheduledAt: true, status: true, attempts: true, sentAt: true, openedAt: true, openCount: true,
+          errorMessage: true, schedulePlanId: true, scheduleSlotId: true, createdAt: true, updatedAt: true,
           inbox:        { select: { id: true, email: true, connectionStatus: true, provider: true } },
           recipient:    { select: { email: true, name: true, recipientList: { select: { id: true, name: true, description: true } } } },
           messageSet:   { select: { name: true, subject: true } },

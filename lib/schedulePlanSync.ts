@@ -6,36 +6,17 @@ import type { PrismaClient } from '@prisma/client'
  * 0 Processing, 0 Failed).
  */
 export async function syncCompletedSchedulePlans(prisma: PrismaClient): Promise<number> {
-  const activePlans = await prisma.schedulePlan.findMany({
-    where: { archived: false },
-    select: {
-      id: true,
-      scheduledEmails: {
-        select: { status: true },
-      },
-    },
+  const unfinished = { status: { in: ['Scheduled', 'Processing', 'Failed'] } }
+
+  const sent = await prisma.schedulePlan.updateMany({
+    where: { archived: false, scheduledEmails: { some: { status: 'Sent' }, none: unfinished } },
+    data: { archived: true, status: 'Sent' },
+  })
+  // Anything finished that is still active has no Sent email, so it was fully cancelled.
+  const cancelled = await prisma.schedulePlan.updateMany({
+    where: { archived: false, scheduledEmails: { some: {}, none: unfinished } },
+    data: { archived: true, status: 'Cancelled' },
   })
 
-  let archivedCount = 0
-  for (const plan of activePlans) {
-    const emails = plan.scheduledEmails
-    if (emails.length === 0) continue
-
-    const hasPendingOrFailed = emails.some(
-      e => e.status === 'Scheduled' || e.status === 'Processing' || e.status === 'Failed'
-    )
-    if (hasPendingOrFailed) continue
-
-    const hasSent = emails.some(e => e.status === 'Sent')
-    await prisma.schedulePlan.update({
-      where: { id: plan.id },
-      data: {
-        archived: true,
-        status: hasSent ? 'Sent' : 'Cancelled',
-      },
-    })
-    archivedCount++
-  }
-
-  return archivedCount
+  return sent.count + cancelled.count
 }

@@ -1,6 +1,7 @@
 'use client'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useToast } from '@/components/ToastProvider'
+import { getJson, usePolling } from '@/lib/usePolling'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 interface Client { id: string; name: string }
@@ -23,6 +24,7 @@ interface PlanSummary {
   opens: number
   firstSlot: string | null
   lastSlot:  string | null
+  lastUpdated: string | null
   inboxCount: number
   recipientLists: RecipientListInfo[]
 }
@@ -187,19 +189,28 @@ function CampaignCard({
   const [selectedByInbox, setSelectedByInbox] = useState<Record<string, Set<string>>>({})
   const { toast } = useToast()
 
-  const loadEmails = useCallback(() => {
+  const latestLoad = useRef(0)
+  const loadEmails = useCallback(async () => {
+    const load = ++latestLoad.current
     setLoading(true)
-    fetch(`/api/scheduled-emails?schedulePlanId=${encodeURIComponent(plan.id)}&limit=1000`, { cache: 'no-store' })
-      .then(r => r.json())
-      .then(d => { setEmails(d.emails || []); setLoaded(true) })
-      .finally(() => setLoading(false))
+    try {
+      const d = await getJson<{ emails: ScheduledEmail[] }>(`/api/scheduled-emails?schedulePlanId=${encodeURIComponent(plan.id)}&limit=1000`)
+      if (load !== latestLoad.current) return
+      setEmails(d.emails)
+      setLoaded(true)
+    } catch (e) {
+      console.error(e) // keep showing the rows we already have
+    } finally {
+      if (load === latestLoad.current) setLoading(false)
+    }
   }, [plan.id])
 
+  // Reload the rows only when something in this send changed, or on a manual refresh
   useEffect(() => {
     if (expanded) {
       loadEmails()
     }
-  }, [expanded, refreshTick, loadEmails])
+  }, [expanded, refreshTick, plan.lastUpdated, plan.counts.total, loadEmails])
 
   const refresh = () => {
     loadEmails()
@@ -446,12 +457,14 @@ function CampaignCard({
             <button className="btn btn-ghost btn-sm" style={{ fontSize: 11 }} onClick={refresh}>🔄 Refresh</button>
 
             <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--text-muted)' }}>
-              {loading ? 'Loading…' : `${inboxGroups.length} inbox${inboxGroups.length !== 1 ? 'es' : ''} · ${visibleEmails.length} email${visibleEmails.length !== 1 ? 's' : ''}`}
+              {loading ? (loaded ? 'Updating…' : 'Loading…') : `${inboxGroups.length} inbox${inboxGroups.length !== 1 ? 'es' : ''} · ${visibleEmails.length} email${visibleEmails.length !== 1 ? 's' : ''}`}
             </span>
           </div>
 
-          {loading ? (
+          {loading && !loaded ? (
             <div style={{ display: 'flex', justifyContent: 'center', padding: 32 }}><div className="spinner" /></div>
+          ) : !loaded ? (
+            <div className="empty-state" style={{ padding: 24 }}>Could not load emails. Click Refresh to try again.</div>
           ) : inboxGroups.length === 0 ? (
             <div className="empty-state" style={{ padding: 24 }}>No emails in this send{statusFilter ? ` with status "${statusFilter}"` : ''}.</div>
           ) : (
@@ -662,7 +675,7 @@ function CampaignCard({
           )}
 
           {/* Expanded footer summary */}
-          {!loading && visibleEmails.length > 0 && (
+          {visibleEmails.length > 0 && (
             <div style={{ padding: '10px 18px', borderTop: '1px solid var(--border)', background: 'rgba(0,0,0,0.02)', display: 'flex', gap: 16, fontSize: 12, color: 'var(--text-muted)', flexWrap: 'wrap' }}>
               <span>Total: <strong style={{ color: 'var(--text)' }}>{plan.counts.total}</strong></span>
               <span>✅ Sent: <strong style={{ color: '#10b981' }}>{plan.counts.Sent}</strong></span>
@@ -698,26 +711,35 @@ export default function QueuePage() {
   // Which plan is expanded
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [refreshTick, setRefreshTick] = useState(0)
+  const [refreshing,  setRefreshing]  = useState(false)
 
+  // Refreshes in the background: what is on screen stays until new data arrives
+  const latestFetch = useRef(0)
   const fetchPlans = useCallback(async () => {
+    const current = ++latestFetch.current
     const params = new URLSearchParams()
     if (filterClient) params.set('clientId', filterClient)
-
-    const [pd, cl] = await Promise.all([
-      fetch(`/api/scheduled-emails/by-plan?${params}`, { cache: 'no-store' }).then(r => r.json()),
-      fetch('/api/clients').then(r => r.json()),
-    ])
-    setPlans(Array.isArray(pd) ? pd : [])
-    setClients(Array.isArray(cl) ? cl : [])
-    setLoading(false)
-    setRefreshTick(t => t + 1)
+    try {
+      const pd = await getJson<PlanSummary[]>(`/api/scheduled-emails/by-plan?${params}`)
+      if (current === latestFetch.current) setPlans(pd)
+    } catch (e) {
+      console.error(e)
+    } finally {
+      if (current === latestFetch.current) setLoading(false)
+    }
   }, [filterClient])
+  usePolling(fetchPlans, 30000)
 
-  useEffect(() => { fetchPlans() }, [fetchPlans])
   useEffect(() => {
-    const iv = setInterval(fetchPlans, 15000)
-    return () => clearInterval(iv)
-  }, [fetchPlans])
+    getJson<Client[]>('/api/clients').then(setClients).catch(console.error)
+  }, [])
+
+  const manualRefresh = async () => {
+    setRefreshing(true)
+    setRefreshTick(t => t + 1)
+    await fetchPlans()
+    setRefreshing(false)
+  }
 
   // Per-email actions (passed into CampaignCard)
   const cancel = async (id: string) => {
@@ -747,6 +769,7 @@ export default function QueuePage() {
     })
     if (!res.ok) { toast('Failed to update', 'error'); return }
     toast(archived ? '🗄 Send archived' : '↩ Send restored to active', 'success')
+    if (expandedId === id) setExpandedId(null)
     fetchPlans()
   }
   const deletePlan = async (id: string, name: string) => {
@@ -770,11 +793,17 @@ export default function QueuePage() {
   // Split plans by archived status, then apply filters
   const activePlans   = plans.filter(p => !p.archived)
   const archivedPlans = plans.filter(p =>  p.archived)
-  const tabPlans      = activeTab === 'active' ? activePlans : archivedPlans
-  const visiblePlans  = (filterStatus
-    ? tabPlans.filter(p => (p.counts[filterStatus as keyof typeof p.counts] ?? 0) > 0)
-    : tabPlans
-  ).filter(p => !filterClient || p.clientId === filterClient)
+  const matchesStatus = (p: PlanSummary, status: string) =>
+    !status || (p.counts[status as keyof typeof p.counts] ?? 0) > 0
+  // The open send stays put even if a refresh finds it finished (and auto-archived)
+  const visiblePlans  = plans
+    .filter(p => p.id === expandedId || (p.archived === (activeTab === 'archived') && matchesStatus(p, filterStatus)))
+    .filter(p => !filterClient || p.clientId === filterClient)
+  const changeStatusFilter = (status: string) => {
+    setFilterStatus(status)
+    const open = plans.find(p => p.id === expandedId)
+    if (open && !matchesStatus(open, status)) setExpandedId(null)
+  }
 
   // Totals across active plans only (for summary boxes)
   const globalCounts = activePlans.reduce((acc, p) => ({
@@ -794,8 +823,8 @@ export default function QueuePage() {
           <p className="page-subtitle">Sends grouped by schedule plan — click to expand and see individual emails</p>
         </div>
         <div className="flex gap-2" style={{ alignItems: 'center' }}>
-          <span className="text-muted text-sm">Auto-refresh 15s</span>
-          <button className="btn btn-ghost btn-sm" onClick={() => { setLoading(true); fetchPlans() }}>🔄 Refresh</button>
+          <span className="text-muted text-sm">Auto-refresh 30s</span>
+          <button className="btn btn-ghost btn-sm" disabled={refreshing} onClick={manualRefresh}>{refreshing ? 'Refreshing…' : '🔄 Refresh'}</button>
           {globalCounts.Failed > 0 && (
             <span className="btn btn-danger btn-sm" style={{ fontSize: 12 }}>
               🔁 {globalCounts.Failed} Failed
@@ -837,7 +866,7 @@ export default function QueuePage() {
               const count = globalCounts[s]
               const active = filterStatus === s
               return (
-                <div key={s} onClick={() => setFilterStatus(filterStatus === s ? '' : s)} style={{
+                <div key={s} onClick={() => changeStatusFilter(filterStatus === s ? '' : s)} style={{
                   minWidth: 110, padding: '12px 18px', borderRadius: 12, cursor: 'pointer',
                   background: active ? STATUS_COLORS[s] : 'var(--surface)',
                   border: `2px solid ${active ? STATUS_COLORS[s] : 'var(--border)'}`,

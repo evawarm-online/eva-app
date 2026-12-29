@@ -1,5 +1,6 @@
 'use client'
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useCallback } from 'react'
+import { getJson, usePolling } from '@/lib/usePolling'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 interface Stats {
@@ -133,31 +134,17 @@ export default function DashboardPage() {
   const [expandedCamp,  setExpandedCamp]  = useState<string | null>(null)
 
   const fetchAll = useCallback(async () => {
-    try {
-      const [s, camps, sc, ix, lgRes] = await Promise.all([
-        fetch('/api/dashboard/stats').then(r => r.json()),
-        fetch('/api/dashboard/campaigns').then(r => r.json()),
-        fetch('/api/dashboard/schedule-today').then(r => r.json()),
-        fetch('/api/inboxes').then(r => r.json()),
-        fetch('/api/activity-log?limit=10').then(r => r.json()),
-      ])
-      setStats(s)
-      setCampaigns(Array.isArray(camps) ? camps : [])
-      setSchedule(Array.isArray(sc) ? sc : [])
-      setInboxes(Array.isArray(ix) ? ix : [])
-      setLogs(Array.isArray(lgRes?.logs) ? lgRes.logs : [])
-    } catch (e) {
-      console.error(e)
-    } finally {
-      setLoading(false)
-    }
+    // Each section updates on its own; one that fails keeps its previous data
+    await Promise.all([
+      getJson<Stats>('/api/dashboard/stats').then(setStats).catch(console.error),
+      getJson<CampaignReport[]>('/api/dashboard/campaigns').then(setCampaigns).catch(console.error),
+      getJson<ScheduledEmail[]>('/api/dashboard/schedule-today').then(setSchedule).catch(console.error),
+      getJson<Inbox[]>('/api/inboxes').then(setInboxes).catch(console.error),
+      getJson<{ logs: ActivityLog[] }>('/api/activity-log?limit=10').then(d => setLogs(d.logs)).catch(console.error),
+    ])
+    setLoading(false)
   }, [])
-
-  useEffect(() => {
-    fetchAll()
-    const iv = setInterval(fetchAll, 15000)
-    return () => clearInterval(iv)
-  }, [fetchAll])
+  usePolling(fetchAll, 30000)
 
   const kpis = [
     { label: 'Clients',           value: stats?.totalClients    ?? '—', cls: '' },

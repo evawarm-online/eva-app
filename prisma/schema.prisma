@@ -182,6 +182,13 @@ model ScheduledEmail {
   messageSet   MessageSet    @relation(fields: [messageSetId], references: [id])
   schedulePlan SchedulePlan? @relation(fields: [schedulePlanId], references: [id])
   scheduleSlot ScheduleSlot? @relation(fields: [scheduleSlotId], references: [id])
+
+  @@index([schedulePlanId, status])
+  @@index([status, scheduledAt])
+  @@index([clientId, status])
+  @@index([scheduledAt])
+  @@index([inboxId])
+  @@index([recipientId])
 }
 
 model ActivityLog {
@@ -190,6 +197,9 @@ model ActivityLog {
   level     String   @default("info")
   category  String   @default("system") // "user_action" | "system_error" | "system"
   createdAt DateTime @default(now())
+
+  @@index([category, createdAt])
+  @@index([createdAt])
 }
 
 model AppSettings {
