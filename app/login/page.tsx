@@ -1,4 +1,5 @@
 'use client'
+import Image from 'next/image'
 import { useState, FormEvent } from 'react'
 import { useRouter } from 'next/navigation'
 import LegalLinks from '@/components/LegalLinks'
@@ -81,14 +82,14 @@ export default function LoginPage() {
       }}>
         {/* Logo / Brand */}
         <div style={{ textAlign: 'center', marginBottom: 32 }}>
-          <div style={{
-            width: 56, height: 56, borderRadius: 16,
-            background: 'var(--accent)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            margin: '0 auto 16px',
-            fontSize: 24,
-            boxShadow: '0 8px 24px rgba(99,102,241,0.4)',
-          }}>✉</div>
+          <Image
+            src="/logo.png"
+            alt=""
+            width={56}
+            height={56}
+            preload
+            style={{ display: 'block', margin: '0 auto 16px' }}
+          />
           <h1 style={{ fontSize: 22, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 6 }}>
             Evawarm
           </h1>

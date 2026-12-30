@@ -1,4 +1,5 @@
 'use client'
+import Image from 'next/image'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import ThemeToggle from './ThemeToggle'
@@ -31,8 +32,11 @@ export default function Sidebar() {
   return (
     <aside className="sidebar">
       <div className="sidebar-logo">
-        <h1>Evawarm</h1>
-        <p>Evawarm Web App</p>
+        <Image src="/logo.png" alt="" width={32} height={32} />
+        <div>
+          <h1>Evawarm</h1>
+          <p>Evawarm Web App</p>
+        </div>
       </div>
       <nav className="sidebar-nav">
         <div className="sidebar-section">Navigation</div>

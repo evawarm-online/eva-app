@@ -13,6 +13,9 @@ const PUBLIC_PATHS = [
   '/api/track',
 ]
 
+// Brand images — must load on the login page, before there is a session
+const PUBLIC_FILES = ['/logo.png', '/icon.png']
+
 export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl
 
@@ -25,7 +28,8 @@ export async function middleware(req: NextRequest) {
   if (
     pathname.startsWith('/_next') ||
     pathname.startsWith('/favicon') ||
-    pathname === '/robots.txt'
+    pathname === '/robots.txt' ||
+    PUBLIC_FILES.includes(pathname)
   ) {
     return NextResponse.next()
   }
